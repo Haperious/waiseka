@@ -64,13 +64,13 @@ export function usePush(active: boolean) {
   const isOn = data?.isOn ?? false
   return {
     support,
-    /** Why push can't be turned on, or null. */
-    block: data?.block ?? null,
+    /** False only once it's known that push can't be used at the moment. */
+    available: data?.available ?? true,
     failed: !data && !!error,
     isOn,
     busy,
-    // Turning it off is always allowed, even after Premium ends
-    canToggle: !!data && !busy && (isOn || !data.block),
+    // Turning it off is always allowed, even when push is unavailable
+    canToggle: !!data && !busy && (isOn || data.available),
     toggle,
     sendTest,
   }

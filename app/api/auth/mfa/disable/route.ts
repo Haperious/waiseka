@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     { $unset: { mfa: '' }, $set: { updatedAt: new Date() } }
   )
 
-  notifyMfaChange(db, user, 'disabled', req.headers.get('user-agent'))
+  notifyMfaChange(db, user, 'disabled', { userAgent: req.headers.get('user-agent') })
 
   return NextResponse.json({ success: true })
 }

@@ -22,6 +22,8 @@ self.addEventListener('push', (event) => {
       badge: '/app-icons/badge-96.png',
       // A new notification replaces an older one with the same tag
       tag: data.tag || '',
+      // Alert again when it does; otherwise the new one is silent. Not allowed without a tag.
+      renotify: !!data.tag,
       data: { url: data.url },
     }),
   )

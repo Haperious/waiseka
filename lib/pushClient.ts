@@ -5,7 +5,8 @@ const DEVICES_API = '/api/push/devices'
 const SIGN_OUT_WAIT_MS = 2_000
 
 export interface PushStatus {
-  block: 'off' | 'premium' | null
+  /** False when push isn't set up, or an admin has turned notifications off. */
+  available: boolean
   deviceIds: string[]
   publicKey: string | null
 }

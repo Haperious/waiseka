@@ -11,6 +11,7 @@ import { MONTH_NAMES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
 import { getCurrencySymbol } from '@/lib/currency'
 import { primaryCurrencyOf } from '@/lib/services/currencyScope'
+import { lastActiveAt } from '@/lib/userActivity'
 
 // An admin can send one whatever the user's frequency, but not twice in a row by accident
 const RESEND_COOLDOWN_MINUTES = 5
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const db = await getDb()
   const user = await db.collection<IUser>('users').findOne(
     { _id },
-    { projection: { name: 1, email: 1, preferences: 1, notifications: 1 } }
+    { projection: { name: 1, email: 1, preferences: 1, lastLogin: 1, notifications: 1 } }
   )
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
 
@@ -34,9 +35,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const daysRemaining = monthEnd.getUTCDate() - now.getUTCDate()
   const monthName = MONTH_NAMES[now.getUTCMonth()]
 
-  const lastSeen = user.notifications?.lastSeen ? new Date(user.notifications.lastSeen) : null
-  const daysSinceLogin = lastSeen
-    ? Math.floor((now.getTime() - lastSeen.getTime()) / (1000 * 60 * 60 * 24))
+  const lastActive = lastActiveAt(user)
+  const daysSinceLogin = lastActive
+    ? Math.floor((now.getTime() - lastActive.getTime()) / (1000 * 60 * 60 * 24))
     : 0
 
   const userId = user._id.toString()

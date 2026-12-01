@@ -8,10 +8,20 @@ import type { IBudget } from '@/lib/models/Budget'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail, type IEmailLog } from '@/lib/models/EmailLog'
 import { claimEmailKey, sendClaimed } from '@/lib/emailClaims'
+import { sendAlertPush, type PushMessage } from '@/lib/push'
+
+/** No category or amounts: it can show on a locked screen. The email has the details. */
+const OVER_BUDGET_PUSH: PushMessage = {
+  title: 'Over budget',
+  body: "You've gone over one of your budgets this month. Tap to review it.",
+  url: '/budgets',
+  tag: 'over-budget',
+  ttlSeconds: 24 * 60 * 60,
+}
 
 /**
  * Fire-and-forget spending alert: checks if a new expense crossed the budget
- * limit for its (category, currency) and sends a one-time email alert per
+ * limit for its (category, currency) and sends a one-time email and push alert per
  * category, currency and calendar month. Must be called after the transaction is
  * persisted. For a batch insert, call once per (category, currency) with the
  * batch's combined amount as `triggerAmount`.
@@ -98,7 +108,9 @@ export async function checkSpendingAlert(
   )
   if (!claim) return
 
-  await sendClaimed(claim, () => sendSpendingAlertEmail({
+  // Side by side, so a slow or failed email doesn't hold up the push
+  const push = sendAlertPush(db, userId, OVER_BUDGET_PUSH)
+  const email = sendClaimed(claim, () => sendSpendingAlertEmail({
     firstName: user.name.split(' ')[0],
     email: user.email,
     categoryName: category,
@@ -118,6 +130,9 @@ export async function checkSpendingAlert(
     surplusCategory: surplus?.category ?? 'Other',
     surplusCategoryRemaining: surplus ? fmt(surplus.limit - spentOn(surplus.category)) : fmt(0),
   }))
+  // Wait for both even if the email fails: the push could be cut off otherwise (lib/background.ts)
+  await Promise.allSettled([email, push])
+  await email
 
   await logEmail(db, { userId, type: 'spending_alert', category, currency, sentAt: now })
 }

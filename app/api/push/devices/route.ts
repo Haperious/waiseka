@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireVerifiedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
 import {
-  getPushBlock, getPushPublicKey, isPushEndpoint, listPushDeviceIds, PUSH_BLOCK_MESSAGES,
+  getPushPublicKey, isPushAvailable, isPushEndpoint, listPushDeviceIds, PUSH_UNAVAILABLE_MESSAGE,
   readPushSubscription, removePushDevice, savePushDevice,
 } from '@/lib/push'
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit'
@@ -10,17 +10,17 @@ import { badRequest, readJsonBody } from '@/lib/request'
 
 const HOUR_MS = 60 * 60 * 1000
 
-/** What Settings needs: whether the user can use push, and which devices it's on for. */
+/** What Settings needs: whether push is available, and which of the user's devices it's on for. */
 export async function GET() {
   const session = await requireVerifiedSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const db = await getDb()
-  const [block, deviceIds] = await Promise.all([
-    getPushBlock(db, session.user.id),
+  const [available, deviceIds] = await Promise.all([
+    isPushAvailable(),
     listPushDeviceIds(db, session.user.id),
   ])
-  return NextResponse.json({ block, deviceIds, publicKey: getPushPublicKey() })
+  return NextResponse.json({ available, deviceIds, publicKey: getPushPublicKey() })
 }
 
 /** Turn push on for a device. The body is the browser's PushSubscription as JSON. */
@@ -36,11 +36,9 @@ export async function POST(req: NextRequest) {
   const subscription = readPushSubscription(body)
   if (!subscription) return badRequest('Invalid push subscription')
 
-  const db = await getDb()
-  const block = await getPushBlock(db, session.user.id)
-  if (block) return NextResponse.json({ error: PUSH_BLOCK_MESSAGES[block] }, { status: 403 })
+  if (!(await isPushAvailable())) return NextResponse.json({ error: PUSH_UNAVAILABLE_MESSAGE }, { status: 403 })
 
-  await savePushDevice(db, session.user.id, subscription)
+  await savePushDevice(await getDb(), session.user.id, subscription)
   return NextResponse.json({ success: true }, { status: 201 })
 }
 

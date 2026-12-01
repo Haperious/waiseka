@@ -119,10 +119,11 @@ Optional. Push uses the browser's own Web Push through the `web-push` package, s
 2. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (your `https://` site URL or a `mailto:` address). In production, set them in the Netlify UI. Keep the private key secret.
 3. Keep the same pair. Changing it stops push on every device until each user turns it on again.
 
-- **Devices:** push is turned on per device in Settings > Notifications and is Premium-only. It's turned off by logging out (on that device), and by changing the password or enabling or resetting MFA (on all devices).
+- **Devices:** push is turned on per device in Settings > Notifications, for free and Premium users. It's turned off by logging out (on that device), and by changing the password or enabling or resetting MFA (on all devices).
 - **iPhone and iPad:** needs iOS/iPadOS 16.4 or later, with WaiseKa added to the Home Screen and opened from there.
 - **Local testing:** browsers only allow push on HTTPS or `localhost`. To test on a phone, use a deployed HTTPS site.
-- **Adding a notification:** check `getPushBlock()`, then call `sendPush()` in `lib/push.ts`. Messages can show on a locked screen, so leave out amounts and account names.
+- **What's sent:** inactivity reminders, and alerts for going over budget, a low balance, high credit card use and two-factor authentication changes. The reminder frequency setting doesn't affect alerts.
+- **Adding an alert:** call `sendAlertPush()` in `lib/push.ts`. It checks that push is available and never throws. Messages can show on a locked screen, so leave out amounts and account names.
 
 #### Legal pages
 

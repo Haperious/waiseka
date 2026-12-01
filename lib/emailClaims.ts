@@ -2,7 +2,7 @@ import type { Db, ObjectId } from 'mongodb'
 import type { IUser } from '@/lib/models/User'
 
 /*
- * Stops the same email or push going out twice. Cron runs, triggers and requests can all repeat
+ * Stops the same email, push or in-app alert going out twice. Cron runs, triggers and requests can all repeat
  * or overlap, and "check, send, then record it" lets two of them past the check. Instead
  * a sender claims it in one atomic write just before sending, and only one can win.
  */
@@ -68,7 +68,7 @@ interface EmailClaimDoc {
 }
 
 /**
- * Claim a one-off email by key; null when the key is already claimed. The key must name
+ * Claim a one-off email or alert by key; null when the key is already claimed. The key must name
  * everything that makes the email unique (type, user, month...). It is the document's
  * _id, so MongoDB itself refuses a second one.
  */

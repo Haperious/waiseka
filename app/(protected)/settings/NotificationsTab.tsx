@@ -123,8 +123,7 @@ function NotificationsForm({ initial, push, hidden }: {
 
   const pushNote = push.support === 'needs-install' ? t('settings.pushNeedsInstall')
     : push.support === 'unsupported' ? t('settings.pushUnsupported')
-    : push.block === 'premium' ? t('settings.pushPremium')
-    : push.block === 'off' ? t('settings.pushOff')
+    : !push.available ? t('settings.pushOff')
     : push.failed ? t('settings.pushLoadError')
     : null
 
@@ -211,7 +210,7 @@ function NotificationsForm({ initial, push, hidden }: {
                 size="sm"
                 className="self-start"
                 onClick={push.sendTest}
-                disabled={push.busy || !!push.block}
+                disabled={push.busy || !push.available}
               >
                 {t('settings.pushTest')}
               </Button>

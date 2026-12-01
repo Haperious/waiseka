@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'MFA is already enabled' }, { status: 400 })
   }
 
-  await removeAllPushDevices(db, session.user.id)
+  const removedDevices = await removeAllPushDevices(db, session.user.id)
 
   // If the re-stamp fails this device was signed out with the rest; the screen still shows
   // the backup codes, then sends the user to sign in again
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
     signedOut = true
   }
 
-  notifyMfaChange(db, user, 'enabled', req.headers.get('user-agent'))
+  notifyMfaChange(db, user, 'enabled', { userAgent: req.headers.get('user-agent'), removedDevices })
 
   return NextResponse.json({
     success: true,

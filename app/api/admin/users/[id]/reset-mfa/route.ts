@@ -55,7 +55,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       : NextResponse.json({ error: 'User not found' }, { status: 404 })
   }
 
-  await removeAllPushDevices(db, _id.toString())
+  const removedDevices = await removeAllPushDevices(db, _id.toString())
 
   await db.collection('adminAudit').insertOne({
     action: 'mfa_reset',
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     at: now,
   })
 
-  notifyMfaChange(db, target, 'reset_by_admin')
+  notifyMfaChange(db, target, 'reset_by_admin', { removedDevices })
 
   return NextResponse.json({ success: true })
 }

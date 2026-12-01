@@ -1,7 +1,9 @@
-import { Collection, Db } from 'mongodb'
+import type { Db } from 'mongodb'
 import type { IAccount } from '@/lib/models/Account'
 import type { INotification } from '@/lib/models/Notification'
 import { getAccountActivityMap, computeAssetBalance, computeOutstanding } from '@/lib/services/accountBalance'
+import { claimEmailKey, sendClaimed } from '@/lib/emailClaims'
+import { sendAlertPush, type PushMessage } from '@/lib/push'
 
 /**
  * Scheduler-agnostic account alert check.
@@ -10,6 +12,8 @@ import { getAccountActivityMap, computeAssetBalance, computeOutstanding } from '
  * they surface in the notification bell) when:
  *   - an asset account's derived balance drops below its opt-in lowBalanceThreshold
  *   - a credit account's utilization crosses 70% (warning) or 90% (critical)
+ *
+ * Each run also sends a user at most one push per type of alert, however many accounts it covers.
  *
  * Deduped to one notification per account per alertKey per calendar month, matching
  * the spending-alert dedup philosophy. The 70% and 90% credit thresholds use distinct
@@ -24,9 +28,28 @@ import { getAccountActivityMap, computeAssetBalance, computeOutstanding } from '
 const CREDIT_WARN_PCT = 70
 const CREDIT_CRITICAL_PCT = 90
 
+type AccountAlertType = Exclude<INotification['type'], 'budget_alert'>
+
+/** No account names or amounts: these can show on a locked screen. */
+const ALERT_PUSHES: Record<AccountAlertType, PushMessage> = {
+  low_balance: {
+    title: 'Low balance',
+    body: 'An account is below the minimum you set. Tap to review it.',
+    url: '/accounts',
+    tag: 'low-balance',
+    ttlSeconds: 24 * 60 * 60,
+  },
+  credit_utilization: {
+    title: 'High credit card use',
+    body: 'A card has used much of its credit limit. Tap to review it.',
+    url: '/accounts',
+    tag: 'credit-use',
+    ttlSeconds: 24 * 60 * 60,
+  },
+}
+
 export async function runAccountAlerts(db: Db): Promise<{ usersChecked: number; alertsCreated: number }> {
   const accountsCol = db.collection<IAccount>('accounts')
-  const notificationsCol = db.collection<INotification>('notifications')
 
   const now = new Date()
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
@@ -42,89 +65,105 @@ export async function runAccountAlerts(db: Db): Promise<{ usersChecked: number; 
 
   let alertsCreated = 0
 
-  for (const [userId, accounts] of byUser) {
-    const activityMap = await getAccountActivityMap(db, userId)
+  // These never reject. They're awaited even if a later user fails: on Netlify a send
+  // still in flight when the function ends may never go out.
+  const pushes: Promise<void>[] = []
 
-    for (const account of accounts) {
-      const activity = activityMap.get(account._id.toString())
+  try {
+    for (const [userId, accounts] of byUser) {
+      const activityMap = await getAccountActivityMap(db, userId)
+      const pushedTypes = new Set<AccountAlertType>()
+      const addAlert = async (alert: AccountAlert) => {
+        if (!(await createIfNew(db, monthStart, alert))) return
+        alertsCreated++
+        if (pushedTypes.has(alert.type)) return
+        pushedTypes.add(alert.type)
+        pushes.push(sendAlertPush(db, userId, ALERT_PUSHES[alert.type]))
+      }
 
-      if (account.type === 'credit') {
-        if (account.creditLimit == null || account.creditLimit <= 0) continue
-        const outstanding = computeOutstanding(account.openingBalance ?? 0, activity)
-        const utilization = (outstanding / account.creditLimit) * 100
+      for (const account of accounts) {
+        const activity = activityMap.get(account._id.toString())
 
-        if (utilization >= CREDIT_CRITICAL_PCT) {
-          alertsCreated += await createIfNew(notificationsCol, monthStart, {
-            userId,
-            type: 'credit_utilization',
-            category: '',
-            accountId: account._id.toString(),
-            alertKey: 'util_90',
-            color: 'var(--color-expense)',
-            message: `${account.name} is at ${Math.round(utilization)}% of its credit limit. Consider paying it down.`,
-          })
-        } else if (utilization >= CREDIT_WARN_PCT) {
-          alertsCreated += await createIfNew(notificationsCol, monthStart, {
-            userId,
-            type: 'credit_utilization',
-            category: '',
-            accountId: account._id.toString(),
-            alertKey: 'util_70',
-            color: 'var(--color-warning)',
-            message: `${account.name} is at ${Math.round(utilization)}% of its credit limit.`,
-          })
-        }
-      } else {
-        // Asset accounts: opt-in low-balance threshold only
-        if (account.lowBalanceThreshold == null) continue
-        const balance = computeAssetBalance(account.openingBalance, activity)
-        if (balance < account.lowBalanceThreshold) {
-          alertsCreated += await createIfNew(notificationsCol, monthStart, {
-            userId,
-            type: 'low_balance',
-            category: '',
-            accountId: account._id.toString(),
-            alertKey: 'low_balance',
-            color: 'var(--color-warning)',
-            message: `${account.name} is running low. Balance is below your set threshold.`,
-          })
+        if (account.type === 'credit') {
+          if (account.creditLimit == null || account.creditLimit <= 0) continue
+          const outstanding = computeOutstanding(account.openingBalance ?? 0, activity)
+          const utilization = (outstanding / account.creditLimit) * 100
+
+          if (utilization >= CREDIT_CRITICAL_PCT) {
+            await addAlert({
+              userId,
+              type: 'credit_utilization',
+              category: '',
+              accountId: account._id.toString(),
+              alertKey: 'util_90',
+              color: 'var(--color-expense)',
+              message: `${account.name} is at ${Math.round(utilization)}% of its credit limit. Consider paying it down.`,
+            })
+          } else if (utilization >= CREDIT_WARN_PCT) {
+            await addAlert({
+              userId,
+              type: 'credit_utilization',
+              category: '',
+              accountId: account._id.toString(),
+              alertKey: 'util_70',
+              color: 'var(--color-warning)',
+              message: `${account.name} is at ${Math.round(utilization)}% of its credit limit.`,
+            })
+          }
+        } else {
+          // Asset accounts: opt-in low-balance threshold only
+          if (account.lowBalanceThreshold == null) continue
+          const balance = computeAssetBalance(account.openingBalance, activity)
+          if (balance < account.lowBalanceThreshold) {
+            await addAlert({
+              userId,
+              type: 'low_balance',
+              category: '',
+              accountId: account._id.toString(),
+              alertKey: 'low_balance',
+              color: 'var(--color-warning)',
+              message: `${account.name} is running low. Balance is below your set threshold.`,
+            })
+          }
         }
       }
     }
+  } finally {
+    await Promise.all(pushes)
   }
 
   return { usersChecked: byUser.size, alertsCreated }
 }
 
-/**
- * Inserts a notification only if an equivalent one (same account + alertKey) hasn't
- * already been sent this calendar month. Returns 1 if inserted, 0 if deduped.
- */
-async function createIfNew(
-  notificationsCol: Collection<INotification>,
-  monthStart: Date,
-  fields: {
-    userId: string
-    type: INotification['type']
-    category: string
-    accountId: string
-    alertKey: string
-    color: string
-    message: string
-  }
-): Promise<number> {
-  const existing = await notificationsCol.findOne({
-    userId: fields.userId,
-    accountId: fields.accountId,
-    alertKey: fields.alertKey,
-    createdAt: { $gte: monthStart },
-  })
-  if (existing) return 0
+type AccountAlert = Pick<INotification, 'userId' | 'category' | 'color' | 'message'> & {
+  type: AccountAlertType
+  accountId: string
+  alertKey: string
+}
 
-  await notificationsCol.insertOne({
-    ...fields,
+/**
+ * Adds a notification unless this account and alertKey already had one this calendar month.
+ * Returns whether it was added. The claim is what remembers that, not the notification:
+ * users can delete those, and an account that's still low would then alert them again the
+ * next day. The claim also stops overlapping runs from both adding one.
+ */
+async function createIfNew(db: Db, monthStart: Date, alert: AccountAlert): Promise<boolean> {
+  const { userId, accountId, alertKey } = alert
+  const notifications = db.collection<INotification>('notifications')
+
+  // Covers alerts from before claims were used
+  const existing = await notifications.findOne({ userId, accountId, alertKey, createdAt: { $gte: monthStart } })
+  if (existing) return false
+
+  const nextMonth = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1))
+  const month = monthStart.toISOString().slice(0, 7)
+  const claim = await claimEmailKey(db, `account_alert:${userId}:${month}:${accountId}:${alertKey}`, nextMonth)
+  if (!claim) return false
+
+  await sendClaimed(claim, () => notifications.insertOne({
+    ...alert,
     read: false,
     createdAt: new Date(),
-  } as unknown as INotification)
-  return 1
+  } as unknown as INotification))
+  return true
 }

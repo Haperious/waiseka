@@ -1,8 +1,7 @@
 import cron from 'node-cron'
 import { ObjectId } from 'mongodb'
 import { getDb } from '@/lib/mongodb'
-import { getSettings } from '@/lib/models/GlobalSettings'
-import { getPushPublicKey, listPushUserIds, sendPush, type PushMessage } from '@/lib/push'
+import { isPushAvailable, listPushUserIds, sendPush, type PushMessage } from '@/lib/push'
 import {
   sendBudgetReminderEmail,
   sendReEngageEmail,
@@ -14,7 +13,7 @@ import type { IGoal } from '@/lib/models/Goal'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail } from '@/lib/models/EmailLog'
 import { claimUserEmail, claimUserPush, sendClaimed } from '@/lib/emailClaims'
-import { isPremium } from '@/lib/tier'
+import { inactiveSince, lastActiveAt } from '@/lib/userActivity'
 import { MONTH_NAMES } from '@/lib/constants'
 import { formatCurrency as fmt } from '@/lib/utils'
 import { getCurrencySymbol, type CurrencyCode } from '@/lib/currency'
@@ -201,21 +200,24 @@ export async function sendReEngageEmails() {
     const users = await db.collection<IUser>('users')
       .find({
         'notifications.email.enabled': true,
-        'notifications.lastSeen': { $lt: cutoff },
-      }, { projection: { name: 1, email: 1, preferences: 1, notifications: 1 } })
+        ...inactiveSince(cutoff),
+      }, { projection: { name: 1, email: 1, preferences: 1, lastLogin: 1, notifications: 1 } })
       .toArray()
 
     // Sends run side by side but are all awaited: on Netlify the function can be frozen
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
+      const lastActive = lastActiveAt(user)
+      if (!lastActive) continue
+
       const sentCutoff = frequencyCutoff(user.notifications?.email?.frequency)
       const lastSent = user.notifications?.email?.lastSentReEngage
       if (lastSent && new Date(lastSent) >= sentCutoff) continue
 
       const userId = user._id.toString()
       const daysSinceLogin = Math.floor(
-        (now.getTime() - new Date(user.notifications.lastSeen).getTime()) / (1000 * 60 * 60 * 24)
+        (now.getTime() - lastActive.getTime()) / (1000 * 60 * 60 * 24)
       )
 
       const topGoal = await db.collection<IGoal>('goals')
@@ -447,8 +449,7 @@ const REMINDER_PUSH: Omit<PushMessage, 'body'> = {
 
 export async function sendPushNotifications() {
   try {
-    const settings = await getSettings()
-    if (!settings.notificationsEnabled || !getPushPublicKey()) return
+    if (!(await isPushAvailable())) return
 
     const db = await getDb()
     // Only users with push on for a device, so nothing is recorded as sent to anyone else
@@ -456,8 +457,7 @@ export async function sendPushNotifications() {
     const users = await db.collection<IUser>('users')
       .find(
         { _id: { $in: userIds.map((id) => new ObjectId(id)) } },
-        // isPremium needs tier and premiumOverride: without them everyone looks like a free user
-        { projection: { tier: 1, premiumOverride: 1, lastLogin: 1, notifications: 1 } },
+        { projection: { lastLogin: 1, notifications: 1 } },
       )
       .toArray()
 
@@ -467,12 +467,10 @@ export async function sendPushNotifications() {
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
-      if (!isPremium(user)) continue
+      const lastActive = lastActiveAt(user)
+      if (!lastActive) continue
 
-      // lastLogin is kept up to date while the app is in use. lastSeen is only set at sign-up,
-      // so on its own it would make every active user look inactive.
-      const lastActive = user.lastLogin ?? user.notifications?.lastSeen
-      const daysSince = (now - (lastActive ? new Date(lastActive).getTime() : 0)) / (1000 * 60 * 60 * 24)
+      const daysSince = (now - lastActive.getTime()) / (1000 * 60 * 60 * 24)
       const frequency = user.notifications?.push?.frequency
       const threshold = frequencyDays(frequency)
       if (daysSince < threshold) continue

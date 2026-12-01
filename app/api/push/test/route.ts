@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireVerifiedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
-import { getPushBlock, isPushEndpoint, PUSH_BLOCK_MESSAGES, pushDeviceId, sendPush } from '@/lib/push'
+import { isPushAvailable, isPushEndpoint, PUSH_UNAVAILABLE_MESSAGE, pushDeviceId, sendPush } from '@/lib/push'
 import { rateLimit, tooManyRequests } from '@/lib/rate-limit'
 import { badRequest, readJsonBody } from '@/lib/request'
 
@@ -17,11 +17,9 @@ export async function POST(req: NextRequest) {
   if (body instanceof NextResponse) return body
   if (!isPushEndpoint(body.endpoint)) return badRequest('Invalid push subscription')
 
-  const db = await getDb()
-  const block = await getPushBlock(db, session.user.id)
-  if (block) return NextResponse.json({ error: PUSH_BLOCK_MESSAGES[block] }, { status: 403 })
+  if (!(await isPushAvailable())) return NextResponse.json({ error: PUSH_UNAVAILABLE_MESSAGE }, { status: 403 })
 
-  const sent = await sendPush(db, session.user.id, {
+  const sent = await sendPush(await getDb(), session.user.id, {
     title: 'WaiseKa',
     body: 'Notifications are working on this device.',
     url: '/settings?tab=notifs',

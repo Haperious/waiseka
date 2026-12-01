@@ -1,11 +1,9 @@
 import { createHash, ECDH } from 'crypto'
-import { ObjectId, type Db } from 'mongodb'
+import type { Db } from 'mongodb'
 // Named imports only: web-push 4 has no default export
 import { sendNotification, WebPushError } from 'web-push'
 import { getSettings } from '@/lib/models/GlobalSettings'
 import type { IPushSubscription } from '@/lib/models/PushSubscription'
-import type { IUser } from '@/lib/models/User'
-import { isPremium } from '@/lib/tier'
 
 /*
  * Web Push: notifications go straight from this server to the browser's own push service
@@ -47,21 +45,12 @@ export function getPushPublicKey(): string | null {
   return getVapidDetails()?.publicKey ?? null
 }
 
-/** Why push can't be used: 'off' (not set up, or turned off by an admin) or 'premium' (needs Premium). */
-export type PushBlock = 'off' | 'premium'
-
-/** Why this user can't use push, or null when they can. */
-export async function getPushBlock(db: Db, userId: string): Promise<PushBlock | null> {
-  if (!getVapidDetails() || !(await getSettings()).notificationsEnabled) return 'off'
-  const user = await db.collection<IUser>('users')
-    .findOne({ _id: new ObjectId(userId) }, { projection: { tier: 1, premiumOverride: 1 } })
-  return user && isPremium(user) ? null : 'premium'
+/** False when push isn't set up, or an admin has turned notifications off. */
+export async function isPushAvailable(): Promise<boolean> {
+  return !!getVapidDetails() && (await getSettings()).notificationsEnabled
 }
 
-export const PUSH_BLOCK_MESSAGES: Record<PushBlock, string> = {
-  off: 'Push notifications are currently unavailable',
-  premium: 'Push notifications are a Premium feature',
-}
+export const PUSH_UNAVAILABLE_MESSAGE = 'Push notifications are currently unavailable'
 
 // ── Checking what the browser sends ──────────────────────────────────────────
 
@@ -155,13 +144,20 @@ export async function removePushDevice(db: Db, userId: string, endpoint: string)
  * Stop notifications on all of a user's devices. Call this wherever they're signed out
  * everywhere, so a lost or shared device stops getting them too. A failure is only logged:
  * the password or MFA change before it has already been saved.
+ * Returns the removed devices, so one last sendAlertPush() can tell them why.
  */
-export async function removeAllPushDevices(db: Db, userId: string): Promise<void> {
+export async function removeAllPushDevices(db: Db, userId: string): Promise<IPushSubscription[]> {
+  // Read separately: failing to list them mustn't stop them being removed
+  const removed = await devices(db).find({ userId }).toArray().catch((err) => {
+    console.error(`[push] could not list devices for user ${userId}:`, err)
+    return []
+  })
   try {
     await devices(db).deleteMany({ userId })
   } catch (err) {
     console.error(`[push] could not remove devices for user ${userId}:`, err)
   }
+  return removed
 }
 
 // ── Sending ──────────────────────────────────────────────────────────────────
@@ -185,15 +181,43 @@ async function withDeadline<T>(send: Promise<T>): Promise<T> {
 /**
  * Send to all of a user's devices (or just `deviceId`) and return how many sends the push
  * services accepted. That doesn't prove it was shown: a device can be offline or silenced.
- * Devices that no longer exist are removed. Check getPushBlock() before calling this.
+ * Devices that no longer exist are removed. Check isPushAvailable() before calling this.
  */
 export async function sendPush(db: Db, userId: string, message: PushMessage, deviceId?: string): Promise<number> {
+  const targets = await devices(db).find({ userId, ...(deviceId ? { _id: deviceId } : {}) }).toArray()
+  return sendToDevices(db, userId, targets, message)
+}
+
+/**
+ * Send an alert that's also emailed or shown in the app. Never throws, so a push problem
+ * can't stop the rest. Goes to all of the user's devices unless `targets` is given.
+ */
+export async function sendAlertPush(
+  db: Db,
+  userId: string,
+  message: PushMessage,
+  targets?: IPushSubscription[],
+): Promise<void> {
+  try {
+    if (!(await isPushAvailable())) return
+    if (targets) await sendToDevices(db, userId, targets, message)
+    else await sendPush(db, userId, message)
+  } catch (err) {
+    console.error(`[push] alert failed for user ${userId}:`, err)
+  }
+}
+
+async function sendToDevices(
+  db: Db,
+  userId: string,
+  targets: IPushSubscription[],
+  message: PushMessage,
+): Promise<number> {
   const vapidDetails = getVapidDetails()
   if (!vapidDetails) return 0
 
   const { ttlSeconds, ...content } = message
   const payload = JSON.stringify(content)
-  const targets = await devices(db).find({ userId, ...(deviceId ? { _id: deviceId } : {}) }).toArray()
 
   const results = await Promise.all(targets.map(async ({ _id, endpoint, keys }) => {
     try {
