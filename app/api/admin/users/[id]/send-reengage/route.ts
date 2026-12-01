@@ -4,16 +4,11 @@ import { getDb } from '@/lib/mongodb'
 import { objectIdParam } from '@/lib/route-params'
 import { sendReEngageEmail } from '@/lib/email'
 import type { IUser } from '@/lib/models/User'
-import type { IGoal } from '@/lib/models/Goal'
 import { logEmail } from '@/lib/models/EmailLog'
 import { claimUserEmail, sendClaimed } from '@/lib/emailClaims'
-import { MONTH_NAMES } from '@/lib/constants'
-import { formatCurrency } from '@/lib/utils'
-import { getCurrencySymbol } from '@/lib/currency'
-import { primaryCurrencyOf } from '@/lib/services/currencyScope'
-import { lastActiveAt } from '@/lib/userActivity'
+import { buildReEngageEmail } from '@/lib/services/inactivity'
 
-// An admin can send one whatever the user's frequency, but not twice in a row by accident
+// An admin can send one at any time, but not twice in a row by accident
 const RESEND_COOLDOWN_MINUTES = 5
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -31,31 +26,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
 
   const now = new Date()
-  const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999))
-  const daysRemaining = monthEnd.getUTCDate() - now.getUTCDate()
-  const monthName = MONTH_NAMES[now.getUTCMonth()]
-
-  const lastActive = lastActiveAt(user)
-  const daysSinceLogin = lastActive
-    ? Math.floor((now.getTime() - lastActive.getTime()) / (1000 * 60 * 60 * 24))
-    : 0
-
-  const userId = user._id.toString()
-  const topGoal = await db.collection<IGoal>('goals')
-    .find({ userId, status: 'active' })
-    .sort({ savedAmount: -1 })
-    .limit(1)
-    .next()
-
-  // Use a placeholder goal message if user has no active goals
-  const goalName = topGoal?.title ?? 'your savings goal'
-  const goalPercent = topGoal && topGoal.targetAmount > 0
-    ? Math.round((topGoal.savedAmount / topGoal.targetAmount) * 100)
-    : 0
-  // The goal's own currency (missing = primary)
-  const sym = getCurrencySymbol(topGoal?.currency ?? primaryCurrencyOf(user))
-  const goalTarget = formatCurrency(topGoal?.targetAmount ?? 0, sym)
-
   try {
     const cooldownStart = new Date(now.getTime() - RESEND_COOLDOWN_MINUTES * 60 * 1000)
     const claim = await claimUserEmail(db, user._id, 'lastSentReEngage', cooldownStart)
@@ -66,19 +36,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       )
     }
 
-    await sendClaimed(claim, () => sendReEngageEmail({
-      firstName: user.name.split(' ')[0],
-      email: user.email,
-      daysSinceLogin,
-      monthName,
-      daysRemaining,
-      topGoalName: goalName,
-      topGoalPercent: goalPercent,
-      topGoalTarget: goalTarget,
-    }))
+    // Built inside the send, so the claim is given back if that fails
+    await sendClaimed(claim, async () => sendReEngageEmail(await buildReEngageEmail(db, user, now)))
 
     // The email has gone out, so a failed log write mustn't show as a failed send
-    await logEmail(db, { userId, type: 're_engage' })
+    await logEmail(db, { userId: user._id.toString(), type: 're_engage' })
       .catch((err) => console.error('[admin] re-engage email log error:', err))
 
     return NextResponse.json({ ok: true, sentTo: user.email })

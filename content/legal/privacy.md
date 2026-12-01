@@ -1,6 +1,6 @@
 ---
 title: Privacy Policy
-version: "1.1"
+version: "1.2"
 hero:
   title: "Your data,"
   emphasis: "your rules."
@@ -49,6 +49,7 @@ WaiseKa ({{WEBSITE_URL}}) is a personal finance and budgeting app operated by Ju
 | Show your balances, budgets, goals, charts and insights | Financial records | Performance of our agreement with you |
 | Turn statements into transactions (Smart Import) | Uploaded statements | Your consent, given when you upload |
 | Send reminders and alerts you switched on, including push notifications | Notification settings, push notification device details, relevant financial records, when you last used WaiseKa, security changes to your account | Your consent; you can switch these off anytime |
+| Tell you when your account is deactivated or due to be deleted | Account details, when you last used WaiseKa, push notification device details (if push is on) | Performance of our agreement with you |
 | Manage Free and Premium features and limits | Plan and usage | Performance of our agreement with you |
 | Keep the service secure, prevent abuse, fix bugs | Technical data | Our legitimate interest in a safe, working service |
 | Respond to legal requests and keep required records | Any, as strictly necessary | Legal obligation |
@@ -95,7 +96,11 @@ Your data may be stored and processed outside the Philippines, including in {{DB
 | Everything, after you ask us to delete your account | Deleted within 30 days; any backups expire within {{BACKUP_RETENTION_DAYS}} days |
 | Records we must keep by law | Only as long as the law requires |
 
-If your account is inactive for {{INACTIVITY_PERIOD}}, we will email you, and delete it 30 days later if you do not log in.
+**If you stop using WaiseKa:**
+
+- **After 6 months**, we deactivate your account and email you. We keep your data, and logging in reactivates your account.
+- **After 12 months**, and at least 6 months after that email, we email you a warning. You then have 3 days to log in and keep your account.
+- **If you do not log in within those 3 days**, we can permanently delete your account and data. Logging in before we start the deletion still cancels it. We save a backup just before deleting, and delete that backup within {{BACKUP_RETENTION_DAYS}} days.
 
 ### 8. Your rights
 

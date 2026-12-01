@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { readJsonBody } from '@/lib/request'
 import { requireAdminSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
+import { getClientIp } from '@/lib/rate-limit'
 import { objectIdParam } from '@/lib/route-params'
+import { deleteUserData } from '@/lib/services/userDeletion'
 import type { IUser } from '@/lib/models/User'
 
 const USER_PROJECTION = {
@@ -48,4 +50,38 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
 
   return NextResponse.json(user)
+}
+
+/**
+ * DELETE /api/admin/users/:id  { backupId }
+ *
+ * Permanently deletes an inactive account whose time to come back is over. The backupId is
+ * inside the backup file, which already needed this admin's password, so this doesn't ask
+ * again. Leave it out to finish a deletion that stopped partway.
+ */
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireAdminSession()
+  if (session instanceof NextResponse) return session
+
+  const _id = await objectIdParam(params)
+  if (_id instanceof NextResponse) return _id
+  const body = await readJsonBody(req)
+  if (body instanceof NextResponse) return body
+
+  try {
+    const deleted = await deleteUserData(await getDb(), _id, {
+      adminId: session.user.id,
+      // Only text, so it can't reach the query as an operator like { "$ne": null }
+      backupId: typeof body.backupId === 'string' ? body.backupId : null,
+      ip: getClientIp(req),
+    })
+    if (deleted) return NextResponse.json({ success: true })
+  } catch (err) {
+    console.error(`[admin] deleting user ${_id} failed:`, err)
+    return NextResponse.json({ error: 'The deletion stopped partway. Close this and try again to finish it.' }, { status: 500 })
+  }
+  return NextResponse.json(
+    { error: 'Nothing was deleted. The user may have come back, or the backup is over an hour old. Close this and try again.' },
+    { status: 409 },
+  )
 }

@@ -18,28 +18,13 @@ type LastSentField = 'lastSentBudget' | 'lastSentReEngage' | 'lastSentMonthly'
  * Claim an email tracked by a last-sent date on the user. Null when that date is already
  * at or after `blockedSince`, i.e. it was sent, or is being sent, by someone else.
  */
-export function claimUserEmail(
+export async function claimUserEmail(
   db: Db,
   userId: ObjectId,
   field: LastSentField,
   blockedSince: Date,
 ): Promise<EmailClaim | null> {
-  return claimLastSent(db, userId, `notifications.email.${field}`, (n) => n?.email?.[field], blockedSince)
-}
-
-/** Claim a push notification. Works like claimUserEmail. */
-export function claimUserPush(db: Db, userId: ObjectId, blockedSince: Date): Promise<EmailClaim | null> {
-  return claimLastSent(db, userId, 'notifications.push.lastSent', (n) => n?.push?.lastSent, blockedSince)
-}
-
-async function claimLastSent(
-  db: Db,
-  userId: ObjectId,
-  path: `notifications.email.${LastSentField}` | 'notifications.push.lastSent',
-  /** Reads the date stored at `path`. */
-  readDate: (notifications: IUser['notifications'] | undefined) => Date | undefined,
-  blockedSince: Date,
-): Promise<EmailClaim | null> {
+  const path = `notifications.email.${field}` as const
   const users = db.collection<IUser>('users')
   const claimedAt = new Date()
 
@@ -50,7 +35,7 @@ async function claimLastSent(
   )
   if (!before) return null
 
-  const previous = readDate(before.notifications)
+  const previous = before.notifications?.email?.[field]
   return {
     // Puts the old date back, unless a later send has replaced ours
     release: () => users.updateOne(

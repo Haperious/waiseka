@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback } from 'react'
 export interface Notification {
   _id: string
   userId: string
-  type: 'budget_alert' | 'low_balance' | 'credit_utilization'
+  type: 'budget_alert' | 'low_balance' | 'credit_utilization' | 'account_reactivated'
   category: string
   message: string
   color: string

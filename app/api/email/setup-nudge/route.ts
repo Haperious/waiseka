@@ -49,6 +49,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'User not found' }, { status: 404 })
   }
 
+  if (user.inactivity?.deactivatedAt) {
+    return NextResponse.json({ skipped: true, reason: 'deactivated' })
+  }
+
   // ── Grace period: safety net in case trigger skips this check ─────────────
   const sevenDaysAgo = new Date()
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)

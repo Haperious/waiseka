@@ -122,8 +122,25 @@ Optional. Push uses the browser's own Web Push through the `web-push` package, s
 - **Devices:** push is turned on per device in Settings > Notifications, for free and Premium users. It's turned off by logging out (on that device), and by changing the password or enabling or resetting MFA (on all devices).
 - **iPhone and iPad:** needs iOS/iPadOS 16.4 or later, with WaiseKa added to the Home Screen and opened from there.
 - **Local testing:** browsers only allow push on HTTPS or `localhost`. To test on a phone, use a deployed HTTPS site.
-- **What's sent:** inactivity reminders, and alerts for going over budget, a low balance, high credit card use and two-factor authentication changes. The reminder frequency setting doesn't affect alerts.
+- **What's sent:** inactivity messages (see below), and alerts for going over budget, a low balance, high credit card use and two-factor authentication changes.
 - **Adding an alert:** call `sendAlertPush()` in `lib/push.ts`. It checks that push is available and never throws. Messages can show on a locked screen, so leave out amounts and account names.
+
+#### Inactive accounts
+
+The daily `inactivity` job (10:00 UTC, `lib/services/inactivity.ts`) goes by when a user last used the app:
+
+| Time away | What happens |
+| --- | --- |
+| 1 week, 1 month, 3 months | One check-in each, by email (if turned on) and push (if turned on) |
+| 6 months | The account is deactivated and the user is told. Reminders, reports and alerts stop, but no data is deleted |
+| 12 months, and at least 6 months after the deactivation email | The user gets a deletion warning. They have 3 days from when the email is accepted |
+| After those 3 days | Admins are told by email and push. **Nothing is deleted automatically** |
+
+- **Coming back:** signing in clears all of this, right up until an admin starts the deletion. Deactivation and deletion emails ignore the user's email setting.
+- **Deleting:** in Admin > Users > Pending deletions, download the backup (needs your password), then delete within an hour. If it stops partway, choose **Finish deleting**. The `adminAudit` collection records backups and deletions.
+- **Backups:** these are MongoDB Extended JSON without passwords, two-factor secrets or device keys. There's no restore tool. Store them privately and delete them by the `deleteFileBy` date inside, as the Privacy Policy promises.
+- **Admins** are never deactivated or deleted.
+- **New collections:** add any that store user data to the lists in `lib/services/userDeletion.ts`, or that data won't be backed up or deleted.
 
 #### Legal pages
 

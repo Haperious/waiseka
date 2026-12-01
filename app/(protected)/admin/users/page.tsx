@@ -11,6 +11,7 @@ import PasswordInput from '@/components/ui/PasswordInput'
 import { useToast } from '@/components/ui/Toast'
 import { cn } from '@/lib/utils'
 import { useResource } from '@/hooks/useFetch'
+import PendingDeletions, { type PendingDeletion } from './PendingDeletions'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -31,6 +32,7 @@ interface AdminUser {
   premiumOverride: boolean
   isVerified: boolean
   lastLogin: string | null
+  inactivity?: { deactivatedAt?: string }
   mfa?: { enabled?: boolean }
   ai: {
     enabled: boolean
@@ -270,7 +272,7 @@ function UserCard({
 
         {/* Stats row */}
         <div className="flex items-center gap-4 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          <span style={{ fontFamily: "'DM Mono', monospace" }}>Last: {relativeTime(user.lastLogin ?? null)}</span>
+          <span style={{ fontFamily: "'DM Mono', monospace" }}>Last: {relativeTime(user.lastLogin ?? null)}{user.inactivity?.deactivatedAt && ' (deactivated)'}</span>
           <span style={{ fontFamily: "'DM Mono', monospace" }}>Queries: {user.ai.queriesUsed}/{user.ai.queriesCapOverride ?? 15}</span>
           <div className="flex items-center gap-1.5">
             <span style={{ fontFamily: "'Sora', sans-serif" }}>MFA</span>
@@ -336,6 +338,7 @@ function UserCard({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 const NO_USERS: AdminUser[] = []
+const NO_DELETIONS: PendingDeletion[] = []
 
 export default function AdminUsersPage() {
   const { data: session, status } = useSession()
@@ -368,6 +371,12 @@ export default function AdminUsersPage() {
     return res.json() as Promise<{ users?: AdminUser[]; total?: number }>
   }, [page])
 
+  const fetchDeletions = useCallback(async () => {
+    const res = await fetch('/api/admin/users/pending-deletion')
+    if (!res.ok) throw new Error(`pending deletions ${res.status}`)
+    return res.json() as Promise<PendingDeletion[]>
+  }, [])
+
   const { data: stats = null, loading: statsLoading, refetch: refetchStats } = useResource(fetchStats, {
     enabled: isAdmin,
     onError: () => toast('Failed to load stats', 'error'),
@@ -375,6 +384,10 @@ export default function AdminUsersPage() {
   const { data: usersPage, loading: usersLoading, refetch: refetchUsers, mutate: mutateUsers } = useResource(fetchUsers, {
     enabled: isAdmin,
     onError: () => toast('Failed to load users', 'error'),
+  })
+  const { data: deletions = NO_DELETIONS, refetch: refetchDeletions } = useResource(fetchDeletions, {
+    enabled: isAdmin,
+    onError: () => toast('Failed to load pending deletions', 'error'),
   })
   const users = usersPage?.users ?? NO_USERS
   const total = usersPage?.total ?? 0
@@ -386,6 +399,7 @@ export default function AdminUsersPage() {
   const refreshAll = () => {
     refetchStats()
     refetchUsers()
+    refetchDeletions()
   }
 
   const updateUser = async (id: string, patch: Record<string, unknown>) => {
@@ -463,6 +477,8 @@ export default function AdminUsersPage() {
       {/* Stat cards */}
       <StatCards stats={stats} loading={statsLoading} />
 
+      <PendingDeletions accounts={deletions} onChange={refreshAll} />
+
       {/* Desktop: table */}
       <div className="hidden md:block">
         <Card>
@@ -514,6 +530,7 @@ export default function AdminUsersPage() {
                         <td className="px-4 py-3">
                           <span className="text-xs" style={{ color: 'var(--color-text-secondary)', fontFamily: "'DM Mono', monospace" }}>
                             {relativeTime(user.lastLogin ?? null)}
+                            {user.inactivity?.deactivatedAt && <><br />Deactivated</>}
                           </span>
                         </td>
 

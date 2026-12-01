@@ -4,8 +4,7 @@ import {
   resetAiQueries,
   sendMonthlyReports,
   sendBudgetReminders,
-  sendReEngageEmails,
-  sendPushNotifications,
+  runInactivitySteps,
   runAccountAlertsJob,
 } from '@/lib/scheduler'
 
@@ -21,16 +20,15 @@ import {
  * to run at all if CRON_SECRET is not configured, so it can never be triggered publicly.
  *
  * Manual override: POST { "job": "<name>" } to force-run a single job (for testing).
- * Valid names: reset-ai-queries, monthly-reports, budget-reminders, re-engage,
- * push-notifications, account-alerts.
+ * Valid names: reset-ai-queries, monthly-reports, budget-reminders, inactivity,
+ * account-alerts.
  */
 
 const JOBS: Record<string, () => Promise<void>> = {
   'reset-ai-queries': resetAiQueries,
   'monthly-reports': sendMonthlyReports,
   'budget-reminders': sendBudgetReminders,
-  're-engage': sendReEngageEmails,
-  'push-notifications': sendPushNotifications,
+  'inactivity': runInactivitySteps,
   'account-alerts': runAccountAlertsJob,
 }
 
@@ -42,8 +40,7 @@ function dueJobs(now: Date): string[] {
 
   if (hour === 0) due.push('reset-ai-queries')       // 0 0 * * *
   if (hour === 8) due.push('account-alerts')          // 0 8 * * *
-  if (hour === 9) due.push('push-notifications')      // 0 9 * * *
-  if (hour === 10) due.push('re-engage')              // 0 10 * * *
+  if (hour === 10) due.push('inactivity')             // 0 10 * * *
   if (day === 1 && hour === 8) due.push('monthly-reports')   // 0 8 1 * *
   if (day === 15 && hour === 9) due.push('budget-reminders') // 0 9 15 * *
 

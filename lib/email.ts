@@ -417,15 +417,15 @@ export interface ReEngageEmailData {
   daysSinceLogin: number
   monthName: string
   daysRemaining: number
-  topGoalName: string
-  topGoalPercent: number
-  topGoalTarget: string
+  /** Left out when the user has no active goals. */
+  topGoal?: { name: string; percent: number; target: string }
 }
 
 export async function sendReEngageEmail(data: ReEngageEmailData) {
   const settingsUrl = `${APP_URL}/settings`
-  const goalCard = listBox([`${progressRow(esc(data.topGoalName), `${data.topGoalPercent}%`, data.topGoalPercent, C.income)}
-    <p style="margin:10px 0 0;font-family:${SANS};font-size:13px;line-height:1.6;color:${C.body}">You're ${data.topGoalPercent}% of the way to your ${data.topGoalTarget} target. A quick check-in keeps the momentum going.</p>`])
+  const { topGoal } = data
+  const goalCard = topGoal ? listBox([`${progressRow(esc(topGoal.name), `${topGoal.percent}%`, topGoal.percent, C.income)}
+    <p style="margin:10px 0 0;font-family:${SANS};font-size:13px;line-height:1.6;color:${C.body}">You're ${topGoal.percent}% of the way to your ${topGoal.target} target. A quick check-in keeps the momentum going.</p>`]) : ''
 
   const html = shell({
     title: `It's been a while, ${esc(data.firstName)}`,
@@ -435,7 +435,7 @@ export async function sendReEngageEmail(data: ReEngageEmailData) {
       stats([
         { label: 'Days unlogged', value: String(data.daysSinceLogin), color: C.warning },
         { label: `Days left`, value: String(data.daysRemaining), color: C.text },
-        { label: 'Goal progress', value: `${data.topGoalPercent}%`, color: C.income },
+        ...(topGoal ? [{ label: 'Goal progress', value: `${topGoal.percent}%`, color: C.income }] : []),
       ]),
       goalCard,
       cta(`${APP_URL}/dashboard`, 'Open WaiseKa', 'Pick up where you left off'),
@@ -447,6 +447,73 @@ export async function sendReEngageEmail(data: ReEngageEmailData) {
     footerNote: `You're receiving this because you haven't logged in for ${data.daysSinceLogin} days.`,
   })
   await sendMail(data.email, `It's been a while, ${data.firstName}`, html)
+}
+
+// ─── 4b. Account deactivated, deletion warning, and accounts ready for deletion ─
+// The first two go to every user, whatever their email settings.
+
+const ACCOUNT_NOTICE_FOOTER = {
+  footerLinks: [{ href: `mailto:${CONTACT_EMAIL}`, label: 'Contact us' }],
+  footerNote: "Automated email about your account. You can't turn these off.",
+}
+
+export async function sendAccountDeactivatedEmail(data: { firstName: string; email: string }) {
+  const html = shell({
+    title: 'Your WaiseKa account was deactivated',
+    tag: 'Account',
+    hero: hero('At least 6 months since your last visit', 'Your account', 'was deactivated.'),
+    body: [
+      p(`Hi ${esc(data.firstName)}, you haven't used WaiseKa for at least 6 months, so we've deactivated your account and stopped your reminders, reports and alerts. <strong>All your data is still here.</strong>`),
+      p('To reactivate your account, just sign in. Everything will be as you left it.'),
+      callout('warning', 'shield', "<strong>What happens next?</strong> If you still haven't signed in 6 months from now, we'll email you a warning. You'll then have 3 days to sign in before your account and data can be permanently deleted."),
+      cta(`${APP_URL}/login`, 'Reactivate my account'),
+    ],
+    ...ACCOUNT_NOTICE_FOOTER,
+  })
+  await sendMail(data.email, 'Your WaiseKa account was deactivated', html)
+}
+
+export async function sendDeletionWarningEmail(data: { firstName: string; email: string; deadline: Date }) {
+  const deadline = data.deadline.toLocaleString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short',
+  })
+  const html = shell({
+    title: 'Your WaiseKa account will be deleted',
+    tag: 'Action needed',
+    tagAlert: true,
+    hero: hero('At least 12 months since your last visit', 'Sign in within 3 days', 'to keep your account.', 'expense'),
+    body: [
+      p(`Hi ${esc(data.firstName)}, you haven't used WaiseKa for at least a year. Unless you sign in, your account and data will be permanently deleted after the deadline below.`),
+      callout('expense', 'shield', `<strong>Sign in by ${esc(deadline)}.</strong> That reactivates your account and cancels the deletion.`),
+      cta(`${APP_URL}/login`, 'Keep my account'),
+      p(`Forgot your password? <a href="${APP_URL}/forgot-password" style="color:${C.accent}">Reset it</a>, then sign in. If you don't want to keep your account, you don't need to do anything.`),
+    ],
+    ...ACCOUNT_NOTICE_FOOTER,
+  })
+  await sendMail(data.email, 'Action needed: your WaiseKa account will be deleted in 3 days', html)
+}
+
+/** Tells the WaiseKa inbox which accounts are ready for an admin to back up and delete. */
+export async function sendDeletionsDueEmail(data: {
+  accounts: { name: string; email: string; lastActive: Date | null }[]
+}) {
+  const count = `${data.accounts.length} inactive account${data.accounts.length === 1 ? '' : 's'}`
+  const rows = data.accounts.map((a) => `<p style="margin:0;font-family:${SANS};font-size:13px;line-height:1.6;color:${C.text}"><strong>${esc(a.name)}</strong> (${esc(a.email)})<br><span style="color:${C.body}">Last active: ${a.lastActive?.toISOString().slice(0, 10) ?? 'unknown'}</span></p>`)
+  const html = shell({
+    title: 'Accounts ready for deletion',
+    tag: 'Ops',
+    tagAlert: true,
+    hero: hero('Action needed', `${count} ready`, 'to back up and delete.', 'expense'),
+    body: [
+      p("These users were warned and didn't come back within 3 days. <strong>Nothing has been deleted.</strong> For each account, download the backup first, then delete the data. Anyone who signs in before then is taken off the list."),
+      listBox(rows, 'Accounts'),
+      cta(`${APP_URL}/admin/users`, 'Review accounts'),
+    ],
+    footerLinks: [],
+    footerNote: 'Automated alert from the daily inactivity job. Each account is normally included only once.',
+  })
+  await sendMail(CONTACT_EMAIL, `[WaiseKa] ${count} ready for deletion`, html)
 }
 
 // ─── 5. Monthly Report (1f) ───────────────────────────────────────────────────

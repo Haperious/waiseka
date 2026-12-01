@@ -21,6 +21,27 @@ export interface IOnboarding {
   dismissed: boolean
 }
 
+export type InactivityStage = 'week' | 'month' | 'quarter' | 'deactivated' | 'deletion'
+
+/** Where an inactive user has got to. Removed when they use the app again (lib/services/inactivity.ts). */
+export interface IInactivity {
+  stage: InactivityStage
+  /** When a job run started on this stage. Stops another run from doing the same. */
+  claimedAt: Date
+  /** When the stage was finished. Missing while it's being sent, or if that was cut off. */
+  notifiedAt?: Date
+  /** Set from the deactivated stage on. From then, the user only gets emails about their account. */
+  deactivatedAt?: Date
+  /** When an admin may delete the account. Only set once the warning email is accepted. */
+  deletionDueAt?: Date
+  /** When admins were told the account can be deleted. */
+  adminAlertedAt?: Date
+  /** The latest backup. Deleting the account needs its id. */
+  backup?: { id: string; adminId: string; createdAt: Date }
+  /** Deletion has started: sign-in is blocked, and the deletion can only be finished. */
+  deletingAt?: Date
+}
+
 export interface IUser {
   _id: ObjectId
   name: string
@@ -73,7 +94,7 @@ export interface IUser {
       lastSentReEngage?: Date
       lastSentMonthly?: Date
     }
-    /** Reminder timing only. Push is on when the user has a device in `pushSubscriptions`. */
+    /** @deprecated not used. Push is on when the user has a device in `pushSubscriptions`. */
     push: {
       frequency: 'daily' | 'weekly' | 'monthly'
       lastSent?: Date
@@ -98,6 +119,7 @@ export interface IUser {
   /** Sessions signed in before this are rejected (MFA turned on, or reset by an admin) - see auth.ts. */
   sessionsRevokedAt?: Date
   lastLogin?: Date
+  inactivity?: IInactivity
   createdAt: Date
   updatedAt: Date
 }

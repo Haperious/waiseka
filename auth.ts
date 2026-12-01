@@ -9,6 +9,7 @@ import { getClientIp } from '@/lib/rate-limit'
 import { LOGIN_RATE_LIMITED_CODE } from '@/lib/constants'
 import { consumeMfaTicket } from '@/lib/mfa-ticket'
 import { MAX_EMAIL_LENGTH } from '@/lib/request'
+import { recordActivity } from '@/lib/userActivity'
 
 // Looser than the 128 a new password may have, so no account set before that cap is locked out
 const MAX_SIGN_IN_PASSWORD_LENGTH = 1024
@@ -61,10 +62,13 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
             .collection<IUser>('users')
             .findOne(
               { _id: new ObjectId(token.id as string) },
-              { projection: { passwordChangedAt: 1, sessionsRevokedAt: 1, isVerified: 1, isAdmin: 1, tier: 1, premiumOverride: 1 } }
+              { projection: { passwordChangedAt: 1, sessionsRevokedAt: 1, isVerified: 1, isAdmin: 1, tier: 1, premiumOverride: 1, 'inactivity.deletingAt': 1 } }
             )
 
-          const dbChangedAt = dbUser?.passwordChangedAt?.getTime() ?? null
+          // Deleted, or being deleted. A database error throws instead, so it can't end up here.
+          if (!dbUser || dbUser.inactivity?.deletingAt) return null
+
+          const dbChangedAt = dbUser.passwordChangedAt?.getTime() ?? null
           const tokenChangedAt = (token.passwordChangedAt as number | null) ?? null
 
           if (dbChangedAt && dbChangedAt !== tokenChangedAt) {
@@ -73,34 +77,29 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
 
           // Signed out everywhere (MFA turned on, or reset by an admin). Sessions from
           // before authTime existed count as signed in at 0, so they're cut off too.
-          const revokedAt = dbUser?.sessionsRevokedAt?.getTime()
+          const revokedAt = dbUser.sessionsRevokedAt?.getTime()
           if (revokedAt && ((token.authTime as number | undefined) ?? 0) < revokedAt) {
             return null
           }
 
           // isVerified is snapshotted at login, so verifying via the email link (often opened in
           // another tab/browser) would otherwise never reach an already-open session.
-          if (dbUser && typeof dbUser.isVerified === 'boolean') {
+          if (typeof dbUser.isVerified === 'boolean') {
             token.isVerified = dbUser.isVerified
           }
 
           // Same for admin rights and the plan: an active session keeps renewing, so a
           // login-time snapshot would let a revoked admin or a downgraded user keep access
-          if (dbUser) {
-            token.isAdmin = dbUser.isAdmin === true
-            token.tier = dbUser.tier
-            token.premiumOverride = dbUser.premiumOverride === true
-          }
+          token.isAdmin = dbUser.isAdmin === true
+          token.tier = dbUser.tier
+          token.premiumOverride = dbUser.premiumOverride === true
 
           // Update lastLogin on each active session refresh (throttled to once per hour to
           // avoid excessive writes - we only care about day-level accuracy in the admin panel)
           const lastSeenHour = (token.lastSeenHour as number | undefined) ?? 0
           const currentHour = Math.floor(Date.now() / 3_600_000)
           if (currentHour > lastSeenHour) {
-            await db.collection<IUser>('users').updateOne(
-              { _id: new ObjectId(token.id as string) },
-              { $set: { lastLogin: new Date() } }
-            )
+            if (!(await recordActivity(db, new ObjectId(token.id as string)))) return null
             token.lastSeenHour = currentHour
           }
         } catch {
@@ -131,10 +130,8 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
         const passwordMatch = await bcrypt.compare(password, user?.password ?? DUMMY_PASSWORD_HASH)
         if (!user || !passwordMatch) return null
 
-        await db.collection<IUser>('users').updateOne(
-          { _id: user._id },
-          { $set: { lastLogin: new Date() } }
-        )
+        // Also reactivates a deactivated account. False when the account is being deleted.
+        if (!(await recordActivity(db, user._id))) return null
 
         return {
           id: user._id.toString(),

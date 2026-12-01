@@ -1,6 +1,6 @@
 ---
 title: Terms of Service
-version: "1.0"
+version: "1.1"
 ---
 
 ### 1. Agreement
@@ -59,7 +59,7 @@ Keep your own copies of anything important; you can request a copy of your data 
 
 ### 10. Suspension and termination
 
-You can stop using WaiseKa and ask us to delete your account at any time. We may suspend or close an account that seriously or repeatedly breaks these Terms, after notice where reasonable. Sections 4, 8, 11, 12 and 14 survive termination.
+You can stop using WaiseKa and ask us to delete your account at any time. We may suspend or close an account that seriously or repeatedly breaks these Terms, after notice where reasonable. We also deactivate, and can later delete, accounts that are not used for a long time. Section 7 of the [Privacy Policy](/legal/privacy) explains when, and how we tell you first. Sections 4, 8, 11, 12 and 14 survive termination.
 
 ### 11. Limitation of liability
 

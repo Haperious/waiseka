@@ -1,6 +1,7 @@
 import type { Db } from 'mongodb'
 import type { IAccount } from '@/lib/models/Account'
 import type { INotification } from '@/lib/models/Notification'
+import type { IUser } from '@/lib/models/User'
 import { getAccountActivityMap, computeAssetBalance, computeOutstanding } from '@/lib/services/accountBalance'
 import { claimEmailKey, sendClaimed } from '@/lib/emailClaims'
 import { sendAlertPush, type PushMessage } from '@/lib/push'
@@ -28,7 +29,7 @@ import { sendAlertPush, type PushMessage } from '@/lib/push'
 const CREDIT_WARN_PCT = 70
 const CREDIT_CRITICAL_PCT = 90
 
-type AccountAlertType = Exclude<INotification['type'], 'budget_alert'>
+type AccountAlertType = Extract<INotification['type'], 'low_balance' | 'credit_utilization'>
 
 /** No account names or amounts: these can show on a locked screen. */
 const ALERT_PUSHES: Record<AccountAlertType, PushMessage> = {
@@ -55,9 +56,16 @@ export async function runAccountAlerts(db: Db): Promise<{ usersChecked: number; 
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
 
   // Group active accounts by user so we run one activity aggregation per user.
-  const activeAccounts = await accountsCol.find({ isArchived: { $ne: true } }).toArray()
+  const [activeAccounts, deactivatedUsers] = await Promise.all([
+    accountsCol.find({ isArchived: { $ne: true } }).toArray(),
+    db.collection<IUser>('users')
+      .find({ 'inactivity.deactivatedAt': { $exists: true } }, { projection: { _id: 1 } })
+      .toArray(),
+  ])
+  const deactivatedIds = new Set(deactivatedUsers.map(({ _id }) => _id.toString()))
   const byUser = new Map<string, IAccount[]>()
   for (const account of activeAccounts) {
+    if (deactivatedIds.has(account.userId)) continue
     const list = byUser.get(account.userId) ?? []
     list.push(account)
     byUser.set(account.userId, list)

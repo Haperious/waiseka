@@ -1,23 +1,20 @@
 import cron from 'node-cron'
-import { ObjectId } from 'mongodb'
 import { getDb } from '@/lib/mongodb'
-import { isPushAvailable, listPushUserIds, sendPush, type PushMessage } from '@/lib/push'
 import {
   sendBudgetReminderEmail,
-  sendReEngageEmail,
   sendMonthlyReportEmail,
 } from '@/lib/email'
 import type { IUser } from '@/lib/models/User'
 import type { IBudget } from '@/lib/models/Budget'
-import type { IGoal } from '@/lib/models/Goal'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail } from '@/lib/models/EmailLog'
-import { claimUserEmail, claimUserPush, sendClaimed } from '@/lib/emailClaims'
-import { inactiveSince, lastActiveAt } from '@/lib/userActivity'
+import { claimUserEmail, sendClaimed } from '@/lib/emailClaims'
+import { NOT_DEACTIVATED } from '@/lib/userActivity'
 import { MONTH_NAMES } from '@/lib/constants'
 import { formatCurrency as fmt } from '@/lib/utils'
 import { getCurrencySymbol, type CurrencyCode } from '@/lib/currency'
 import { currencyScope, getUserCurrencies, primaryCurrencyOf, sortCurrencies } from '@/lib/services/currencyScope'
+import { runInactivityJob } from '@/lib/services/inactivity'
 import type { BudgetReminderSection, MonthlyReportSection } from '@/lib/email'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -29,7 +26,7 @@ function frequencyDays(frequency: string | undefined): number {
 }
 
 /**
- * An email or push sent at or after this is too recent to send another at the user's
+ * An email sent at or after this is too recent to send another at the user's
  * chosen frequency. Jobs run at a set hour, not an exact time, so the period is an hour
  * short: otherwise a run slightly earlier than the last one would skip its turn.
  */
@@ -78,7 +75,7 @@ export async function sendBudgetReminders() {
     const monthName = MONTH_NAMES[now.getUTCMonth()]
 
     const users = await db.collection<IUser>('users')
-      .find({ 'notifications.email.enabled': true }, { projection: { name: 1, email: 1, preferences: 1, notifications: 1 } })
+      .find({ 'notifications.email.enabled': true, ...NOT_DEACTIVATED }, { projection: { name: 1, email: 1, preferences: 1, notifications: 1 } })
       .toArray()
 
     // Sends run side by side but are all awaited: on Netlify the function can be frozen
@@ -186,74 +183,13 @@ export async function sendBudgetReminders() {
   }
 }
 
-// ─── Re-Engage (daily at 10 AM, targets users inactive 14+ days) ─────────────
+// ─── Inactive Users (daily at 10 AM) ─────────────────────────────────────────
 
-export async function sendReEngageEmails() {
+export async function runInactivitySteps() {
   try {
-    const db = await getDb()
-    const now = new Date()
-    const cutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-    const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999))
-    const daysRemaining = monthEnd.getUTCDate() - now.getUTCDate()
-    const monthName = MONTH_NAMES[now.getUTCMonth()]
-
-    const users = await db.collection<IUser>('users')
-      .find({
-        'notifications.email.enabled': true,
-        ...inactiveSince(cutoff),
-      }, { projection: { name: 1, email: 1, preferences: 1, lastLogin: 1, notifications: 1 } })
-      .toArray()
-
-    // Sends run side by side but are all awaited: on Netlify the function can be frozen
-    // as soon as /api/cron responds, so a send still in flight then may never go out
-    const pending: Promise<unknown>[] = []
-    for (const user of users) {
-      const lastActive = lastActiveAt(user)
-      if (!lastActive) continue
-
-      const sentCutoff = frequencyCutoff(user.notifications?.email?.frequency)
-      const lastSent = user.notifications?.email?.lastSentReEngage
-      if (lastSent && new Date(lastSent) >= sentCutoff) continue
-
-      const userId = user._id.toString()
-      const daysSinceLogin = Math.floor(
-        (now.getTime() - lastActive.getTime()) / (1000 * 60 * 60 * 24)
-      )
-
-      const topGoal = await db.collection<IGoal>('goals')
-        .find({ userId, status: 'active' })
-        .sort({ savedAmount: -1 })
-        .limit(1)
-        .next()
-
-      if (!topGoal) continue
-      // The goal's own currency (missing = primary)
-      const sym = getCurrencySymbol(topGoal.currency ?? primaryCurrencyOf(user))
-
-      const goalPercent = topGoal.targetAmount > 0
-        ? Math.round((topGoal.savedAmount / topGoal.targetAmount) * 100)
-        : 0
-
-      // An overlapping run, or an admin, may have sent it since this user was loaded
-      const claim = await claimUserEmail(db, user._id, 'lastSentReEngage', sentCutoff)
-      if (!claim) continue
-
-      pending.push(sendClaimed(claim, () => sendReEngageEmail({
-        firstName: user.name.split(' ')[0],
-        email: user.email,
-        daysSinceLogin,
-        monthName,
-        daysRemaining,
-        topGoalName: topGoal.title,
-        topGoalPercent: goalPercent,
-        topGoalTarget: fmt(topGoal.targetAmount, sym),
-      }))
-        .then(() => logEmail(db, { userId, type: 're_engage' }))
-        .catch((err) => console.error(`[scheduler] re-engage error for user ${userId}:`, err)))
-    }
-    await Promise.all(pending)
+    await runInactivityJob(await getDb())
   } catch (err) {
-    console.error('[scheduler] re-engage job error:', err)
+    console.error('[scheduler] inactivity job error:', err)
     // Rethrown so /api/cron reports the job as failed and the failure alert goes out
     throw err
   }
@@ -282,6 +218,7 @@ export async function sendMonthlyReports() {
       .find(
         {
           'notifications.email.enabled': true,
+          ...NOT_DEACTIVATED,
           'notifications.email.lastSentMonthly': { $not: { $gte: runMonthStart } },
         },
         { projection: { name: 1, email: 1, preferences: 1 } },
@@ -437,70 +374,6 @@ async function buildMonthlyReportSection(
   }
 }
 
-// ─── Push Notifications (daily at 9 AM) ──────────────────────────────────────
-
-const REMINDER_PUSH: Omit<PushMessage, 'body'> = {
-  title: 'WaiseKa',
-  url: '/transactions',
-  tag: 'reminder',
-  // Still useful later that day, but not the next morning
-  ttlSeconds: 12 * 60 * 60,
-}
-
-export async function sendPushNotifications() {
-  try {
-    if (!(await isPushAvailable())) return
-
-    const db = await getDb()
-    // Only users with push on for a device, so nothing is recorded as sent to anyone else
-    const userIds = await listPushUserIds(db)
-    const users = await db.collection<IUser>('users')
-      .find(
-        { _id: { $in: userIds.map((id) => new ObjectId(id)) } },
-        { projection: { lastLogin: 1, notifications: 1 } },
-      )
-      .toArray()
-
-    const now = Date.now()
-
-    // Sends run side by side but are all awaited: on Netlify the function can be frozen
-    // as soon as /api/cron responds, so a send still in flight then may never go out
-    const pending: Promise<unknown>[] = []
-    for (const user of users) {
-      const lastActive = lastActiveAt(user)
-      if (!lastActive) continue
-
-      const daysSince = (now - lastActive.getTime()) / (1000 * 60 * 60 * 24)
-      const frequency = user.notifications?.push?.frequency
-      const threshold = frequencyDays(frequency)
-      if (daysSince < threshold) continue
-
-      const sentCutoff = frequencyCutoff(frequency)
-      const lastSent = user.notifications?.push?.lastSent
-      if (lastSent && new Date(lastSent) >= sentCutoff) continue
-
-      // An overlapping run may have sent it since this user was loaded
-      const claim = await claimUserPush(db, user._id, sentCutoff)
-      if (!claim) continue
-
-      const userId = user._id.toString()
-      const body = daysSince >= threshold * 2
-        ? "It's been a while - come back and update your budget!"
-        : 'Time to log your expenses!'
-      pending.push(sendClaimed(claim, async () => {
-        const sent = await sendPush(db, userId, { ...REMINDER_PUSH, body })
-        // Thrown so the claim is given back and the next run tries again
-        if (sent === 0) throw new Error('no device accepted it')
-      }).catch((err) => console.error(`[scheduler] push error for user ${userId}:`, err)))
-    }
-    await Promise.all(pending)
-  } catch (err) {
-    console.error('[scheduler] push notification error:', err)
-    // Rethrown so /api/cron reports the job as failed and the failure alert goes out
-    throw err
-  }
-}
-
 // ─── Account alerts (daily 8 AM) - low balance & credit utilization ──────────
 
 export async function runAccountAlertsJob() {
@@ -534,7 +407,6 @@ export function startSchedulers() {
   cron.schedule('0 0 * * *', run(resetAiQueries))           // midnight daily
   cron.schedule('0 8 1 * *', run(sendMonthlyReports))        // 8 AM on 1st
   cron.schedule('0 9 15 * *', run(sendBudgetReminders))      // 9 AM on 15th
-  cron.schedule('0 10 * * *', run(sendReEngageEmails))       // 10 AM daily
-  cron.schedule('0 9 * * *', run(sendPushNotifications))     // 9 AM daily
+  cron.schedule('0 10 * * *', run(runInactivitySteps))       // 10 AM daily
   cron.schedule('0 8 * * *', run(runAccountAlertsJob))       // 8 AM daily
 }

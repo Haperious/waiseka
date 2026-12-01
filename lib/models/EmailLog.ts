@@ -9,6 +9,8 @@ export type EmailLogType =
   | 'spending_alert'
   | 'monthly_report'
   | 're_engage'
+  | 'account_deactivated'
+  | 'deletion_warning'
   | 'savings_milestone'
   | 'mfa_changed'       // two-factor turned on/off or reset by an admin
 
