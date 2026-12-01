@@ -1,7 +1,8 @@
 import cron from 'node-cron'
+import { ObjectId } from 'mongodb'
 import { getDb } from '@/lib/mongodb'
 import { getSettings } from '@/lib/models/GlobalSettings'
-import { sendPushNotification } from '@/lib/notifications'
+import { getPushPublicKey, listPushUserIds, sendPush, type PushMessage } from '@/lib/push'
 import {
   sendBudgetReminderEmail,
   sendReEngageEmail,
@@ -436,17 +437,27 @@ async function buildMonthlyReportSection(
 
 // ─── Push Notifications (daily at 9 AM) ──────────────────────────────────────
 
+const REMINDER_PUSH: Omit<PushMessage, 'body'> = {
+  title: 'WaiseKa',
+  url: '/transactions',
+  tag: 'reminder',
+  // Still useful later that day, but not the next morning
+  ttlSeconds: 12 * 60 * 60,
+}
+
 export async function sendPushNotifications() {
   try {
     const settings = await getSettings()
-    if (!settings.notificationsEnabled) return
+    if (!settings.notificationsEnabled || !getPushPublicKey()) return
 
     const db = await getDb()
+    // Only users with push on for a device, so nothing is recorded as sent to anyone else
+    const userIds = await listPushUserIds(db)
     const users = await db.collection<IUser>('users')
       .find(
-        { 'notifications.push.enabled': true },
+        { _id: { $in: userIds.map((id) => new ObjectId(id)) } },
         // isPremium needs tier and premiumOverride: without them everyone looks like a free user
-        { projection: { tier: 1, premiumOverride: 1, notifications: 1 } },
+        { projection: { tier: 1, premiumOverride: 1, lastLogin: 1, notifications: 1 } },
       )
       .toArray()
 
@@ -456,13 +467,12 @@ export async function sendPushNotifications() {
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
-      // Checked before claiming, so nothing is recorded as sent to someone who can't get it
-      const fcmToken = user.notifications?.push?.fcmToken
-      if (!fcmToken || !isPremium(user)) continue
+      if (!isPremium(user)) continue
 
-      const lastSeen = user.notifications?.lastSeen
-        ? new Date(user.notifications.lastSeen).getTime() : 0
-      const daysSince = (now - lastSeen) / (1000 * 60 * 60 * 24)
+      // lastLogin is kept up to date while the app is in use. lastSeen is only set at sign-up,
+      // so on its own it would make every active user look inactive.
+      const lastActive = user.lastLogin ?? user.notifications?.lastSeen
+      const daysSince = (now - (lastActive ? new Date(lastActive).getTime() : 0)) / (1000 * 60 * 60 * 24)
       const frequency = user.notifications?.push?.frequency
       const threshold = frequencyDays(frequency)
       if (daysSince < threshold) continue
@@ -475,10 +485,15 @@ export async function sendPushNotifications() {
       const claim = await claimUserPush(db, user._id, sentCutoff)
       if (!claim) continue
 
-      const type = daysSince >= threshold * 2 ? 'inactivity' : 'reminder'
-      pending.push(sendClaimed(claim, () => sendPushNotification({ fcmToken, type, user })).catch((err) =>
-        console.error(`[scheduler] push error for user ${user._id.toString()}:`, err)
-      ))
+      const userId = user._id.toString()
+      const body = daysSince >= threshold * 2
+        ? "It's been a while - come back and update your budget!"
+        : 'Time to log your expenses!'
+      pending.push(sendClaimed(claim, async () => {
+        const sent = await sendPush(db, userId, { ...REMINDER_PUSH, body })
+        // Thrown so the claim is given back and the next run tries again
+        if (sent === 0) throw new Error('no device accepted it')
+      }).catch((err) => console.error(`[scheduler] push error for user ${userId}:`, err)))
     }
     await Promise.all(pending)
   } catch (err) {

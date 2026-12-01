@@ -1,8 +1,5 @@
-import { cert, getApps, initializeApp } from 'firebase-admin/app'
-import { getMessaging } from 'firebase-admin/messaging'
 import { Db } from 'mongodb'
 import { sendSpendingAlertEmail } from '@/lib/email'
-import { isPremium } from '@/lib/tier'
 import { formatCurrency } from '@/lib/utils'
 import { getCurrencySymbol, type CurrencyCode } from '@/lib/currency'
 import { currencyScope, primaryCurrencyOf } from '@/lib/services/currencyScope'
@@ -11,27 +8,6 @@ import type { IBudget } from '@/lib/models/Budget'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail, type IEmailLog } from '@/lib/models/EmailLog'
 import { claimEmailKey, sendClaimed } from '@/lib/emailClaims'
-
-type NotificationType = 'reminder' | 'inactivity'
-
-const MESSAGES: Record<NotificationType, string> = {
-  reminder: "Time to log your expenses!",
-  inactivity: "It's been a while - come back and update your budget!",
-}
-
-function initFirebase() {
-  if (getApps().length > 0) return
-
-  const privateKey = (process.env.FIREBASE_PRIVATE_KEY ?? '').replace(/\\n/g, '\n')
-
-  initializeApp({
-    credential: cert({
-      projectId: process.env.FIREBASE_PROJECT_ID,
-      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-      privateKey,
-    }),
-  })
-}
 
 /**
  * Fire-and-forget spending alert: checks if a new expense crossed the budget
@@ -144,34 +120,4 @@ export async function checkSpendingAlert(
   }))
 
   await logEmail(db, { userId, type: 'spending_alert', category, currency, sentAt: now })
-}
-
-/**
- * Send an FCM push notification.
- * Silently skips if the user is not on the premium tier.
- * Free users can still configure email frequency in settings but FCM push is premium-only.
- */
-export async function sendPushNotification({
-  fcmToken,
-  type,
-  user,
-}: {
-  fcmToken: string
-  type: NotificationType
-  user: Pick<IUser, 'tier' | 'premiumOverride'>
-}) {
-  if (!isPremium(user)) {
-    return
-  }
-
-  initFirebase()
-  const message = MESSAGES[type]
-
-  await getMessaging().send({
-    token: fcmToken,
-    notification: {
-      title: 'WaiseKa',
-      body: message,
-    },
-  })
 }

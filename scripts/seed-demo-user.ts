@@ -88,7 +88,7 @@ async function create(execute: boolean) {
     ai: { enabled: true, queriesUsed: 0, queriesCapOverride: null, resetDate, conversations: [] },
     notifications: {
       email: { enabled: false, frequency: 'weekly' },
-      push: { enabled: false, frequency: 'weekly', fcmToken: null },
+      push: { frequency: 'weekly' },
       lastSeen: now,
     },
     onboarding: { completedAt: now, stepsCompleted: ['accounts', 'dashboard', 'transactions', 'categories', 'goals', 'reports'], dismissed: true },

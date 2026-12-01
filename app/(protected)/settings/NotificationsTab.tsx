@@ -5,6 +5,7 @@ import Button from '@/components/ui/Button'
 import { useToast } from '@/components/ui/Toast'
 import { useLanguage } from '@/context/LanguageContext'
 import { useResource } from '@/hooks/useFetch'
+import { usePush } from '@/hooks/usePush'
 import { Toggle, type SettingsTabProps } from './shared'
 import styles from './settings.module.css'
 
@@ -12,12 +13,11 @@ type Frequency = 'daily' | 'weekly' | 'monthly'
 
 interface NotificationSettings {
   emailEnabled: boolean
-  pushEnabled: boolean
   frequency: Frequency
   emailCount: number
 }
 
-const DEFAULT_SETTINGS: NotificationSettings = { emailEnabled: false, pushEnabled: false, frequency: 'weekly', emailCount: 1 }
+const DEFAULT_SETTINGS: NotificationSettings = { emailEnabled: false, frequency: 'weekly', emailCount: 1 }
 
 const maxCountFor = (frequency: Frequency) => (frequency === 'daily' ? 5 : frequency === 'weekly' ? 7 : 30)
 
@@ -28,6 +28,37 @@ const stepButtonStyle = (disabled: boolean): React.CSSProperties => ({
   opacity: disabled ? 0.35 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
 })
 
+const reminderBoxStyle: React.CSSProperties = {
+  marginTop: 4, padding: '14px 16px', borderRadius: 12,
+  backgroundColor: 'var(--color-elevated)', border: '1px solid var(--color-border)',
+  display: 'flex', flexDirection: 'column', gap: 10,
+}
+
+function FrequencyPicker({ value, onChange }: { value: Frequency; onChange: (frequency: Frequency) => void }) {
+  const { t } = useLanguage()
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {(['daily', 'weekly', 'monthly'] as Frequency[]).map((freq) => (
+        <button
+          key={freq}
+          type="button"
+          aria-pressed={value === freq}
+          onClick={() => onChange(freq)}
+          style={{
+            padding: '6px 12px', borderRadius: 8, fontSize: '0.76rem', fontWeight: 600,
+            border: value === freq ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
+            backgroundColor: value === freq ? 'var(--color-sage)' : 'transparent',
+            color: value === freq ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+            cursor: 'pointer',
+          }}
+        >
+          {t(`settings.${freq}`)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export default function NotificationsTab({ hidden }: SettingsTabProps) {
   const fetchSettings = useCallback(async (): Promise<NotificationSettings> => {
     const res = await fetch('/api/notifications')
@@ -35,22 +66,26 @@ export default function NotificationsTab({ hidden }: SettingsTabProps) {
     const d = await res.json()
     return {
       emailEnabled: d?.email?.enabled ?? false,
-      pushEnabled: d?.push?.enabled ?? false,
       frequency: d?.email?.frequency ?? d?.push?.frequency ?? 'weekly',
       emailCount: d?.email?.count || 1,
     }
   }, [])
   const { data } = useResource(fetchSettings)
+  // Kept out of the form, which remounts when the settings load
+  const push = usePush(!hidden)
 
   // Remounts once the saved settings load, so the form starts from them
-  return <NotificationsForm key={data ? 'loaded' : 'loading'} initial={data ?? DEFAULT_SETTINGS} hidden={hidden} />
+  return <NotificationsForm key={data ? 'loaded' : 'loading'} initial={data ?? DEFAULT_SETTINGS} push={push} hidden={hidden} />
 }
 
-function NotificationsForm({ initial, hidden }: { initial: NotificationSettings; hidden: boolean }) {
+function NotificationsForm({ initial, push, hidden }: {
+  initial: NotificationSettings
+  push: ReturnType<typeof usePush>
+  hidden: boolean
+}) {
   const { t } = useLanguage()
   const { toast } = useToast()
   const [emailEnabled, setEmailEnabled] = useState(initial.emailEnabled)
-  const [pushEnabled, setPushEnabled] = useState(initial.pushEnabled)
   const [frequency, setFrequency] = useState(initial.frequency)
   const [emailCount, setEmailCount] = useState(initial.emailCount)
   const [saving, setSaving] = useState(false)
@@ -62,20 +97,16 @@ function NotificationsForm({ initial, hidden }: { initial: NotificationSettings;
     setEmailCount((v) => Math.min(v, maxCountFor(newFreq)))
   }
 
-  const saveNotifications = async (overrides?: { push?: { enabled: boolean; fcmToken: string | null } }) => {
+  const saveNotifications = async () => {
     setSaving(true)
     try {
-      const body: Record<string, unknown> = {
-        email: { enabled: emailEnabled, frequency, count: emailCount },
-        push: { enabled: pushEnabled, frequency },
-      }
-      if (overrides?.push !== undefined) {
-        body.push = { ...body.push as object, ...overrides.push }
-      }
       const res = await fetch('/api/notifications', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          email: { enabled: emailEnabled, frequency, count: emailCount },
+          push: { frequency },
+        }),
       })
       if (res.ok) {
         toast('Notification preferences saved', 'success')
@@ -90,19 +121,12 @@ function NotificationsForm({ initial, hidden }: { initial: NotificationSettings;
     }
   }
 
-  const handlePushToggle = async (enabled: boolean) => {
-    let fcmToken: string | null = null
-    if (enabled && 'Notification' in window) {
-      const permission = await Notification.requestPermission()
-      if (permission !== 'granted') {
-        toast('Push permission denied. Please allow notifications in your browser.', 'error')
-        return
-      }
-      fcmToken = null
-    }
-    setPushEnabled(enabled)
-    await saveNotifications({ push: { enabled, fcmToken } })
-  }
+  const pushNote = push.support === 'needs-install' ? t('settings.pushNeedsInstall')
+    : push.support === 'unsupported' ? t('settings.pushUnsupported')
+    : push.block === 'premium' ? t('settings.pushPremium')
+    : push.block === 'off' ? t('settings.pushOff')
+    : push.failed ? t('settings.pushLoadError')
+    : null
 
   return (
     <>
@@ -119,34 +143,11 @@ function NotificationsForm({ initial, hidden }: { initial: NotificationSettings;
           </div>
 
           {emailEnabled && (
-            <div style={{
-              marginTop: 4, padding: '14px 16px', borderRadius: 12,
-              backgroundColor: 'var(--color-elevated)', border: '1px solid var(--color-border)',
-              display: 'flex', flexDirection: 'column', gap: 10,
-            }}>
+            <div style={reminderBoxStyle}>
               <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
                 {t('settings.remindMe')}
               </p>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {(['daily', 'weekly', 'monthly'] as Frequency[]).map((freq) => (
-                    <button
-                      key={freq}
-                      type="button"
-                      onClick={() => handleFrequencyChange(freq)}
-                      style={{
-                        padding: '6px 12px', borderRadius: 8, fontSize: '0.76rem', fontWeight: 600,
-                        border: frequency === freq ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
-                        backgroundColor: frequency === freq ? 'var(--color-sage)' : 'transparent',
-                        color: frequency === freq ? 'var(--color-accent)' : 'var(--color-text-secondary)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {freq === 'daily' ? t('settings.daily') : freq === 'weekly' ? t('settings.weekly') : t('settings.monthly')}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <FrequencyPicker value={frequency} onChange={handleFrequencyChange} />
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button
@@ -182,11 +183,40 @@ function NotificationsForm({ initial, hidden }: { initial: NotificationSettings;
             <div>
               <p className={styles.rowLabel}>{t('settings.pushNotifs')}</p>
               <p className={styles.rowSub}>{t('settings.pushNotifsSub')}</p>
+              {pushNote && <p className={styles.rowSub} role="status" style={{ marginTop: 6 }}>{pushNote}</p>}
             </div>
             <div className={styles.rowControl}>
-              <Toggle checked={pushEnabled} onChange={handlePushToggle} />
+              <Toggle
+                checked={push.isOn}
+                onChange={push.toggle}
+                disabled={!push.canToggle}
+                label={t('settings.pushNotifs')}
+              />
             </div>
           </div>
+
+          {push.isOn && (
+            <div style={reminderBoxStyle}>
+              {/* Email shows the same setting above when it's on */}
+              {!emailEnabled && (
+                <>
+                  <p style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                    {t('settings.remindMe')}
+                  </p>
+                  <FrequencyPicker value={frequency} onChange={handleFrequencyChange} />
+                </>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onClick={push.sendTest}
+                disabled={push.busy || !!push.block}
+              >
+                {t('settings.pushTest')}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
 

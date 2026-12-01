@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { readJsonBody } from '@/lib/request'
 import { requireVerifiedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
+import { removeAllPushDevices } from '@/lib/push'
 import { ObjectId } from 'mongodb'
 import crypto from 'crypto'
 import type { IUser } from '@/lib/models/User'
@@ -66,6 +67,8 @@ export async function POST(req: NextRequest) {
   if (enabled.modifiedCount !== 1) {
     return NextResponse.json({ error: 'MFA is already enabled' }, { status: 400 })
   }
+
+  await removeAllPushDevices(db, session.user.id)
 
   // If the re-stamp fails this device was signed out with the rest; the screen still shows
   // the backup codes, then sends the user to sign in again

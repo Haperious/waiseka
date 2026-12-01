@@ -105,7 +105,7 @@ async function create(execute: boolean, email: string) {
     // Emails/push off - the scheduler must never mail this fake address
     notifications: {
       email: { enabled: false, frequency: 'weekly' },
-      push: { enabled: false, frequency: 'weekly', fcmToken: null },
+      push: { frequency: 'weekly' },
       lastSeen: now,
     },
     onboarding: { completedAt: now, stepsCompleted: ['accounts', 'dashboard', 'transactions', 'categories', 'goals', 'reports'], dismissed: true },

@@ -7,9 +7,12 @@
 # Required site environment variables (set in Netlify UI → Site settings → Environment):
 #   CRON_SECRET             shared secret between the scheduled function and /api/cron
 #   DISABLE_INPROCESS_CRON  set to "true" so lib/scheduler.ts node-cron never also fires
+#
+# Optional, for push notifications (README > Push notifications):
+#   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT
 
 [build.environment]
-  # firebase-admin's @firebase/* deps require Node >= 24.12; Netlify's default is older.
+  # Matches "engines" in package.json; Netlify's default is older.
   NODE_VERSION = "24"
 
 [functions."scheduled-cron"]

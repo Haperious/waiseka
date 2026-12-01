@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireAdminSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
+import { listPushUserIds } from '@/lib/push'
 import type { IUser } from '@/lib/models/User'
 
 export async function GET() {
@@ -13,7 +14,7 @@ export async function GET() {
   const now = new Date()
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
 
-  const [[stats], aiQueriesThisMonth] = await Promise.all([
+  const [[stats], aiQueriesThisMonth, pushUserIds] = await Promise.all([
     col.aggregate([
       {
         $facet: {
@@ -26,7 +27,6 @@ export async function GET() {
                 premiumUsers: { $sum: { $cond: [{ $eq: ['$tier', 'premium'] }, 1, 0] } },
                 totalAiQueries: { $sum: '$ai.queriesUsed' },
                 emailEnabled: { $sum: { $cond: ['$notifications.email.enabled', 1, 0] } },
-                pushEnabled: { $sum: { $cond: ['$notifications.push.enabled', 1, 0] } },
               },
             },
           ],
@@ -39,6 +39,7 @@ export async function GET() {
       { $match: { 'ai.resetDate': { $gte: startOfMonth } } },
       { $group: { _id: null, total: { $sum: '$ai.queriesUsed' } } },
     ]).toArray(),
+    listPushUserIds(db),
   ])
 
   return NextResponse.json({
@@ -47,6 +48,6 @@ export async function GET() {
     premiumUsers: stats?.premiumUsers ?? 0,
     totalAiQueriesThisMonth: aiQueriesThisMonth[0]?.total ?? 0,
     emailNotificationsEnabled: stats?.emailEnabled ?? 0,
-    pushNotificationsEnabled: stats?.pushEnabled ?? 0,
+    pushNotificationsEnabled: pushUserIds.length,
   })
 }

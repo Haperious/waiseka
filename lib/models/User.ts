@@ -73,10 +73,9 @@ export interface IUser {
       lastSentReEngage?: Date
       lastSentMonthly?: Date
     }
+    /** Reminder timing only. Push is on when the user has a device in `pushSubscriptions`. */
     push: {
-      enabled: boolean
       frequency: 'daily' | 'weekly' | 'monthly'
-      fcmToken: string | null
       lastSent?: Date
     }
     lastSeen: Date

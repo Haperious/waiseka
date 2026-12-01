@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
       },
       notifications: {
         email: { enabled: false, frequency: 'weekly' },
-        push: { enabled: false, frequency: 'weekly', fcmToken: null },
+        push: { frequency: 'weekly' },
         lastSeen: now,
       },
       onboarding: {

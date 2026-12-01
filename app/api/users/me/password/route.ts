@@ -4,6 +4,7 @@ import { ObjectId } from 'mongodb'
 import bcrypt from 'bcryptjs'
 import { requireVerifiedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
+import { removeAllPushDevices } from '@/lib/push'
 import type { IUser } from '@/lib/models/User'
 import { newPasswordError } from '@/lib/passwordStrength'
 import { confirmPassword as checkCurrentPassword } from '@/lib/reauth'
@@ -47,6 +48,8 @@ export async function PUT(req: NextRequest) {
     { _id: new ObjectId(session.user.id) },
     { $set: { password: hashed, passwordChangedAt: now, updatedAt: now } }
   )
+
+  await removeAllPushDevices(db, session.user.id)
 
   // The response includes a flag so the client can force a re-login
   return NextResponse.json({ message: 'Password updated successfully', requireReLogin: true })

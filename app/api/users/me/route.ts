@@ -34,7 +34,6 @@ const EXCLUDE = {
   'ai.conversations': 0,
   'mfa.secret': 0,
   'mfa.backupCodes': 0,
-  'notifications.push.fcmToken': 0,
 }
 
 export async function GET() {

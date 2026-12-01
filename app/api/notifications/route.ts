@@ -20,11 +20,7 @@ export async function GET() {
 
   return NextResponse.json({
     email: user.notifications.email,
-    push: {
-      enabled: user.notifications.push.enabled,
-      frequency: user.notifications.push.frequency,
-      fcmToken: user.notifications.push.fcmToken,
-    },
+    push: { frequency: user.notifications.push.frequency },
     lastSeen: user.notifications.lastSeen,
   })
 }
@@ -60,9 +56,7 @@ export async function PUT(req: NextRequest) {
   if (email?.enabled !== undefined) update['notifications.email.enabled'] = email.enabled
   if (email?.frequency) update['notifications.email.frequency'] = email.frequency
   if (email?.count !== undefined) update['notifications.email.count'] = email.count
-  if (push?.enabled !== undefined) update['notifications.push.enabled'] = push.enabled
   if (push?.frequency) update['notifications.push.frequency'] = push.frequency
-  if (push?.fcmToken !== undefined) update['notifications.push.fcmToken'] = push.fcmToken
 
   const db = await getDb()
   const user = await db.collection<IUser>('users').findOneAndUpdate(
@@ -75,11 +69,7 @@ export async function PUT(req: NextRequest) {
 
   return NextResponse.json({
     email: user.notifications.email,
-    push: {
-      enabled: user.notifications.push.enabled,
-      frequency: user.notifications.push.frequency,
-      fcmToken: user.notifications.push.fcmToken,
-    },
+    push: { frequency: user.notifications.push.frequency },
     lastSeen: user.notifications.lastSeen,
   })
 }

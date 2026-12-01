@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { ObjectId } from 'mongodb'
 import { getDb } from '@/lib/mongodb'
+import { removeAllPushDevices } from '@/lib/push'
 import { rateLimit, getClientIp, tooManyRequests } from '@/lib/rate-limit'
 import { hashEmailToken, isResetToken } from '@/lib/resetToken'
 import { newPasswordError } from '@/lib/passwordStrength'
@@ -70,6 +71,7 @@ export async function POST(req: NextRequest) {
     { _id: new ObjectId(record.userId) },
     { $set: { password: hashed, passwordChangedAt: now, updatedAt: now } }
   )
+  await removeAllPushDevices(db, String(record.userId))
 
   return NextResponse.json({ message: 'Password updated successfully' })
 }

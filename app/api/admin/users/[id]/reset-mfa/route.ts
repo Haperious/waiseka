@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { ObjectId } from 'mongodb'
 import { requireAdminSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
+import { removeAllPushDevices } from '@/lib/push'
 import { objectIdParam } from '@/lib/route-params'
 import { readJsonBody } from '@/lib/request'
 import { confirmPassword } from '@/lib/reauth'
@@ -53,6 +54,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       ? NextResponse.json({ error: 'This user does not have two-factor authentication on' }, { status: 409 })
       : NextResponse.json({ error: 'User not found' }, { status: 404 })
   }
+
+  await removeAllPushDevices(db, _id.toString())
 
   await db.collection('adminAudit').insertOne({
     action: 'mfa_reset',

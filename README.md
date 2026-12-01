@@ -29,7 +29,7 @@ WaiseKa is a full-stack personal finance app built with Next.js, MongoDB, and an
 - **Reports** - spending breakdowns and trend analysis
 - **Import** - CSV and receipt import (OCR via AWS Textract / Tesseract), with monthly usage caps
 - **Premium Tier** - free plan includes limited history, budgets (3), goals (3), and imports (3/month); premium unlocks full access
-- **Notifications** - scheduled email reminders via node-cron
+- **Notifications** - scheduled email reminders via node-cron, and push notifications (Web Push)
 - **Settings** - currency preference, theme, notification toggles, password management
 - **Multi-language & Multi-currency** - locale and currency context throughout
 
@@ -110,6 +110,19 @@ SMTP_USER=
 SMTP_PASS=
 EMAIL_FROM=
 ```
+
+#### Push notifications
+
+Optional. Push uses the browser's own Web Push through the `web-push` package, so it needs no Firebase or other account. It stays off until all three `VAPID_*` vars in `.env.example` are set.
+
+1. Run `yarn web-push generate-vapid-keys` once per environment.
+2. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (your `https://` site URL or a `mailto:` address). In production, set them in the Netlify UI. Keep the private key secret.
+3. Keep the same pair. Changing it stops push on every device until each user turns it on again.
+
+- **Devices:** push is turned on per device in Settings > Notifications and is Premium-only. It's turned off by logging out (on that device), and by changing the password or enabling or resetting MFA (on all devices).
+- **iPhone and iPad:** needs iOS/iPadOS 16.4 or later, with WaiseKa added to the Home Screen and opened from there.
+- **Local testing:** browsers only allow push on HTTPS or `localhost`. To test on a phone, use a deployed HTTPS site.
+- **Adding a notification:** check `getPushBlock()`, then call `sendPush()` in `lib/push.ts`. Messages can show on a locked screen, so leave out amounts and account names.
 
 #### Legal pages
 

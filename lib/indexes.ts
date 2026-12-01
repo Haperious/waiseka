@@ -24,6 +24,8 @@ export async function ensureIndexes(db: Db): Promise<void> {
     db.collection('transactions').createIndex({ userId: 1, isArchived: 1, type: 1 }),
     // Email claims (lib/emailClaims.ts): each one is deleted once its expiresAt passes
     db.collection('emailClaims').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    // Push: a user's devices, newest first (lib/push.ts)
+    db.collection('pushSubscriptions').createIndex({ userId: 1, createdAt: -1 }),
     // Planner: a user's plans, most recently changed first (list page and dashboard card)
     db.collection('plannerScenarios').createIndex({ userId: 1, updatedAt: -1 }),
     // One account per email. Sign-up checks first, but two sign-ups at the same instant

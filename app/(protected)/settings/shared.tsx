@@ -5,12 +5,20 @@ export function errorMessage(err: unknown, fallback: string): string {
 }
 
 // ── Toggle switch ────────────────────────────────────────────────────────────
-export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ checked, onChange, disabled = false, label }: {
+  checked: boolean
+  onChange: (v: boolean) => void
+  disabled?: boolean
+  /** Read out by screen readers. */
+  label?: string
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
       style={{
         position: 'relative',
@@ -18,7 +26,8 @@ export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: 
         width: 44, height: 24,
         borderRadius: 999,
         border: 'none',
-        cursor: 'pointer',
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        opacity: disabled ? 0.5 : 1,
         backgroundColor: checked ? 'var(--color-accent)' : 'var(--color-elevated)',
         transition: 'background-color 0.2s',
         flexShrink: 0,

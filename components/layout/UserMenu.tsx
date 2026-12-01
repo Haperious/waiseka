@@ -5,6 +5,7 @@ import { signOut, useSession } from 'next-auth/react'
 import Link from 'next/link'
 import { LogOut, Settings, ChevronDown } from 'lucide-react'
 import { useToast } from '@/components/ui/Toast'
+import { turnOffPushForSignOut } from '@/lib/pushClient'
 
 export default function UserMenu() {
   const { data: session } = useSession()
@@ -21,6 +22,7 @@ export default function UserMenu() {
   }, [])
 
   const handleLogout = async () => {
+    await turnOffPushForSignOut()
     toast('You have been logged out', 'success')
     await signOut({ callbackUrl: '/login' })
   }

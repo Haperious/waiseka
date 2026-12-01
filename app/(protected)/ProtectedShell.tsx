@@ -13,6 +13,7 @@ import { AccountsProvider } from '@/hooks/useAccounts'
 import { CategoriesProvider } from '@/hooks/useCategories'
 import { PreferencesProvider } from '@/hooks/usePreferences'
 import { ViewCurrencyProvider } from '@/context/ViewCurrencyContext'
+import { dropOtherUsersPush } from '@/lib/pushClient'
 
 export default function ProtectedShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -29,6 +30,10 @@ export default function ProtectedShell({ children }: { children: React.ReactNode
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    dropOtherUsersPush().catch((err) => console.error('[push] device check failed:', err))
   }, [])
 
   return (
