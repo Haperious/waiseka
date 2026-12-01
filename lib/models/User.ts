@@ -77,6 +77,7 @@ export interface IUser {
       enabled: boolean
       frequency: 'daily' | 'weekly' | 'monthly'
       fcmToken: string | null
+      lastSent?: Date
     }
     lastSeen: Date
   }

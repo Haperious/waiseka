@@ -127,9 +127,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     )
     if (!goal) return NextResponse.json({ error: "Not found" }, { status: 404 })
 
-    const beforePercent = Math.floor((beforeGoal.savedAmount / beforeGoal.targetAmount) * 100)
-    const afterPercent = Math.floor((goal.savedAmount / goal.targetAmount) * 100)
-    const crossed = MILESTONES.find((m) => beforePercent < m && afterPercent >= m)
+    const crossed = highestMilestoneCrossed(beforeGoal, goal)
     if (crossed) {
       runAfterResponse("goals milestone email", () => checkMilestone(session.user.id, goal, crossed, db))
     }
@@ -145,15 +143,20 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
   // Check if savedAmount crossed a milestone using accurate before/after values
   if (body.savedAmount !== undefined) {
-    const beforePercent = Math.floor((beforeGoal.savedAmount / beforeGoal.targetAmount) * 100)
-    const afterPercent = Math.floor((goal.savedAmount / goal.targetAmount) * 100)
-    const crossed = MILESTONES.find((m) => beforePercent < m && afterPercent >= m)
+    const crossed = highestMilestoneCrossed(beforeGoal, goal)
     if (crossed) {
       runAfterResponse("goals milestone email", () => checkMilestone(session.user.id, goal, crossed, db))
     }
   }
 
   return NextResponse.json(goal)
+}
+
+/** The highest milestone crossed, so going straight from 0% to 100% counts as 100%, not 25%. */
+function highestMilestoneCrossed(before: IGoal, after: IGoal): number | undefined {
+  const beforePercent = Math.floor((before.savedAmount / before.targetAmount) * 100)
+  const afterPercent = Math.floor((after.savedAmount / after.targetAmount) * 100)
+  return MILESTONES.findLast((m) => beforePercent < m && afterPercent >= m)
 }
 
 async function checkMilestone(userId: string, goal: IGoal, reachedPercent: number, db: Db) {

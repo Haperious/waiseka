@@ -12,7 +12,8 @@ import type { IBudget } from '@/lib/models/Budget'
 import type { IGoal } from '@/lib/models/Goal'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail } from '@/lib/models/EmailLog'
-import { claimUserEmail, sendClaimed } from '@/lib/emailClaims'
+import { claimUserEmail, claimUserPush, sendClaimed } from '@/lib/emailClaims'
+import { isPremium } from '@/lib/tier'
 import { MONTH_NAMES } from '@/lib/constants'
 import { formatCurrency as fmt } from '@/lib/utils'
 import { getCurrencySymbol, type CurrencyCode } from '@/lib/currency'
@@ -21,14 +22,19 @@ import type { BudgetReminderSection, MonthlyReportSection } from '@/lib/email'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const EMAIL_THRESHOLD: Record<string, number> = { daily: 1, weekly: 7, monthly: 30 }
+const FREQUENCY_DAYS: Record<string, number> = { daily: 1, weekly: 7, monthly: 30 }
+
+function frequencyDays(frequency: string | undefined): number {
+  return FREQUENCY_DAYS[frequency ?? 'weekly'] ?? 7
+}
 
 /**
- * An email sent at or after this is too recent to send another at the user's chosen
- * frequency. The extra millisecond lets one sent exactly a full period ago go again.
+ * An email or push sent at or after this is too recent to send another at the user's
+ * chosen frequency. Jobs run at a set hour, not an exact time, so the period is an hour
+ * short: otherwise a run slightly earlier than the last one would skip its turn.
  */
 function frequencyCutoff(frequency: string | undefined): Date {
-  return new Date(Date.now() - (EMAIL_THRESHOLD[frequency ?? 'weekly'] ?? 7) * 24 * 60 * 60 * 1000 + 1)
+  return new Date(Date.now() - (frequencyDays(frequency) * 24 - 1) * 60 * 60 * 1000)
 }
 
 type CategoryTotal = { _id: string; total: number; count?: number }
@@ -79,7 +85,10 @@ export async function sendBudgetReminders() {
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
-      const sentCutoff = frequencyCutoff(user.notifications?.email?.frequency)
+      // "Monthly" means once per calendar month here. Counting 30 days would skip
+      // March 15 (28 days after February 15), or the next one after a late run.
+      const frequency = user.notifications?.email?.frequency
+      const sentCutoff = frequency === 'monthly' ? monthStart : frequencyCutoff(frequency)
       const lastSent = user.notifications?.email?.lastSentBudget
       if (lastSent && new Date(lastSent) >= sentCutoff) continue
 
@@ -434,7 +443,11 @@ export async function sendPushNotifications() {
 
     const db = await getDb()
     const users = await db.collection<IUser>('users')
-      .find({ 'notifications.push.enabled': true }, { projection: { email: 1, notifications: 1 } })
+      .find(
+        { 'notifications.push.enabled': true },
+        // isPremium needs tier and premiumOverride: without them everyone looks like a free user
+        { projection: { tier: 1, premiumOverride: 1, notifications: 1 } },
+      )
       .toArray()
 
     const now = Date.now()
@@ -443,18 +456,29 @@ export async function sendPushNotifications() {
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
+      // Checked before claiming, so nothing is recorded as sent to someone who can't get it
+      const fcmToken = user.notifications?.push?.fcmToken
+      if (!fcmToken || !isPremium(user)) continue
+
       const lastSeen = user.notifications?.lastSeen
         ? new Date(user.notifications.lastSeen).getTime() : 0
       const daysSince = (now - lastSeen) / (1000 * 60 * 60 * 24)
-      const threshold = EMAIL_THRESHOLD[user.notifications?.push?.frequency ?? 'weekly'] ?? 7
+      const frequency = user.notifications?.push?.frequency
+      const threshold = frequencyDays(frequency)
       if (daysSince < threshold) continue
 
+      const sentCutoff = frequencyCutoff(frequency)
+      const lastSent = user.notifications?.push?.lastSent
+      if (lastSent && new Date(lastSent) >= sentCutoff) continue
+
+      // An overlapping run may have sent it since this user was loaded
+      const claim = await claimUserPush(db, user._id, sentCutoff)
+      if (!claim) continue
+
       const type = daysSince >= threshold * 2 ? 'inactivity' : 'reminder'
-      if (user.notifications?.push?.fcmToken) {
-        pending.push(sendPushNotification({ fcmToken: user.notifications.push.fcmToken, type, user }).catch((err) =>
-          console.error(`[scheduler] push error for user ${user._id.toString()}:`, err)
-        ))
-      }
+      pending.push(sendClaimed(claim, () => sendPushNotification({ fcmToken, type, user })).catch((err) =>
+        console.error(`[scheduler] push error for user ${user._id.toString()}:`, err)
+      ))
     }
     await Promise.all(pending)
   } catch (err) {

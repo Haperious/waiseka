@@ -2,13 +2,13 @@ import type { Db, ObjectId } from 'mongodb'
 import type { IUser } from '@/lib/models/User'
 
 /*
- * Stops the same email going out twice. Cron runs, triggers and requests can all repeat
+ * Stops the same email or push going out twice. Cron runs, triggers and requests can all repeat
  * or overlap, and "check, send, then record it" lets two of them past the check. Instead
- * a sender claims the email in one atomic write just before sending, and only one can win.
+ * a sender claims it in one atomic write just before sending, and only one can win.
  */
 
 export interface EmailClaim {
-  /** Gives the claim back so the email can be tried again. */
+  /** Gives the claim back so the send can be tried again. */
   release: () => Promise<unknown>
 }
 
@@ -18,14 +18,29 @@ type LastSentField = 'lastSentBudget' | 'lastSentReEngage' | 'lastSentMonthly'
  * Claim an email tracked by a last-sent date on the user. Null when that date is already
  * at or after `blockedSince`, i.e. it was sent, or is being sent, by someone else.
  */
-export async function claimUserEmail(
+export function claimUserEmail(
   db: Db,
   userId: ObjectId,
   field: LastSentField,
   blockedSince: Date,
 ): Promise<EmailClaim | null> {
+  return claimLastSent(db, userId, `notifications.email.${field}`, (n) => n?.email?.[field], blockedSince)
+}
+
+/** Claim a push notification. Works like claimUserEmail. */
+export function claimUserPush(db: Db, userId: ObjectId, blockedSince: Date): Promise<EmailClaim | null> {
+  return claimLastSent(db, userId, 'notifications.push.lastSent', (n) => n?.push?.lastSent, blockedSince)
+}
+
+async function claimLastSent(
+  db: Db,
+  userId: ObjectId,
+  path: `notifications.email.${LastSentField}` | 'notifications.push.lastSent',
+  /** Reads the date stored at `path`. */
+  readDate: (notifications: IUser['notifications'] | undefined) => Date | undefined,
+  blockedSince: Date,
+): Promise<EmailClaim | null> {
   const users = db.collection<IUser>('users')
-  const path = `notifications.email.${field}` as const
   const claimedAt = new Date()
 
   const before = await users.findOneAndUpdate(
@@ -35,7 +50,7 @@ export async function claimUserEmail(
   )
   if (!before) return null
 
-  const previous = before.notifications?.email?.[field]
+  const previous = readDate(before.notifications)
   return {
     // Puts the old date back, unless a later send has replaced ours
     release: () => users.updateOne(
@@ -69,8 +84,8 @@ export async function claimEmailKey(db: Db, key: string, expiresAt: Date): Promi
 }
 
 /**
- * Send a claimed email, giving the claim back if the send fails. Keep the email log write
- * out of `send`: if only the log fails, the email has gone out and must stay claimed.
+ * Send a claimed email or push, giving the claim back if the send fails. Keep any log write
+ * out of `send`: if only the log fails, the message has gone out and must stay claimed.
  */
 export async function sendClaimed(claim: EmailClaim, send: () => Promise<unknown>): Promise<void> {
   try {
