@@ -5,6 +5,7 @@ import { readJsonBody } from '@/lib/request'
 import { secretMatches } from '@/lib/security'
 import { sendSetupNudgeEmail } from '@/lib/email'
 import { logEmail, type IEmailLog } from '@/lib/models/EmailLog'
+import { claimEmailKey, sendClaimed } from '@/lib/emailClaims'
 import type { IBudget } from '@/lib/models/Budget'
 import type { IUser } from '@/lib/models/User'
 
@@ -94,13 +95,24 @@ export async function POST(req: NextRequest) {
   const monthName = now.toLocaleString('en-US', { month: 'long' })
   const firstName = user.name?.split(' ')[0] ?? 'there'
 
-  await sendSetupNudgeEmail({
+  // Two trigger calls at once can both get past the log check above; only one gets this.
+  // Lowercased because the same ObjectId can be written in either case.
+  const claim = await claimEmailKey(
+    db,
+    `setup_nudge:${userId.toLowerCase()}:${monthStart.toISOString().slice(0, 7)}`,
+    monthEnd,
+  )
+  if (!claim) {
+    return NextResponse.json({ skipped: true, reason: 'already_sent_this_month' })
+  }
+
+  await sendClaimed(claim, () => sendSetupNudgeEmail({
     firstName,
     email: user.email,
     noBudget,
     noGoals,
     monthName,
-  })
+  }))
 
   // ── Log to EmailLog ────────────────────────────────────────────────────────
   await logEmail(db, { userId, type: 'setup_nudge', sentAt: now })

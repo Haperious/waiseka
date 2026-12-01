@@ -10,6 +10,7 @@ import type { IUser } from '@/lib/models/User'
 import type { IBudget } from '@/lib/models/Budget'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail, type IEmailLog } from '@/lib/models/EmailLog'
+import { claimEmailKey, sendClaimed } from '@/lib/emailClaims'
 
 type NotificationType = 'reminder' | 'inactivity'
 
@@ -112,7 +113,16 @@ export async function checkSpendingAlert(
   const daysRemaining = monthEnd.getUTCDate() - now.getUTCDate()
   const monthName = now.toLocaleString('en-US', { month: 'long' })
 
-  await sendSpendingAlertEmail({
+  // Two expenses saved at once can both get past the log check above; only one gets this.
+  // The category goes last because it's free text and could contain the separator.
+  const claim = await claimEmailKey(
+    db,
+    `spending_alert:${userId}:${monthStart.toISOString().slice(0, 7)}:${currency}:${category}`,
+    logMonthEnd,
+  )
+  if (!claim) return
+
+  await sendClaimed(claim, () => sendSpendingAlertEmail({
     firstName: user.name.split(' ')[0],
     email: user.email,
     categoryName: category,
@@ -131,7 +141,7 @@ export async function checkSpendingAlert(
     })),
     surplusCategory: surplus?.category ?? 'Other',
     surplusCategoryRemaining: surplus ? fmt(surplus.limit - spentOn(surplus.category)) : fmt(0),
-  })
+  }))
 
   await logEmail(db, { userId, type: 'spending_alert', category, currency, sentAt: now })
 }

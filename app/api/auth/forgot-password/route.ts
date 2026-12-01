@@ -18,6 +18,9 @@ const RATE_WINDOW_MS = 15 * 60 * 1000
 const EMAIL_RATE_LIMIT = 3
 const EMAIL_RATE_WINDOW_MS = 60 * 60 * 1000
 
+// A repeat this soon is a double click or a retry, not someone asking for another link
+const REPEAT_WINDOW_MS = 30 * 1000
+
 const GENERIC_REPLY = 'If that email exists, a reset link has been sent.'
 
 export async function POST(req: NextRequest) {
@@ -37,6 +40,10 @@ export async function POST(req: NextRequest) {
   const normalizedEmail = email.trim().toLowerCase()
   // No account can have a longer address (sign-up refuses one), so there is nothing to send
   if (normalizedEmail.length > MAX_EMAIL_LENGTH) return NextResponse.json({ message: GENERIC_REPLY })
+  // A repeat would also cancel the link just sent. Checked for any email, registered or
+  // not, and before the hourly limit so repeats don't use it up.
+  const repeat = await rateLimit(`forgot-password:repeat:${normalizedEmail}`, 1, REPEAT_WINDOW_MS)
+  if (!repeat.allowed) return NextResponse.json({ message: GENERIC_REPLY })
   const perEmail = await rateLimit(`forgot-password:email:${normalizedEmail}`, EMAIL_RATE_LIMIT, EMAIL_RATE_WINDOW_MS)
   if (!perEmail.allowed) return NextResponse.json({ message: GENERIC_REPLY })
 

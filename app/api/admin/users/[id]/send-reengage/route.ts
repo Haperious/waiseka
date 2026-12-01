@@ -6,10 +6,14 @@ import { sendReEngageEmail } from '@/lib/email'
 import type { IUser } from '@/lib/models/User'
 import type { IGoal } from '@/lib/models/Goal'
 import { logEmail } from '@/lib/models/EmailLog'
+import { claimUserEmail, sendClaimed } from '@/lib/emailClaims'
 import { MONTH_NAMES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
 import { getCurrencySymbol } from '@/lib/currency'
 import { primaryCurrencyOf } from '@/lib/services/currencyScope'
+
+// An admin can send one whatever the user's frequency, but not twice in a row by accident
+const RESEND_COOLDOWN_MINUTES = 5
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireAdminSession()
@@ -52,7 +56,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const goalTarget = formatCurrency(topGoal?.targetAmount ?? 0, sym)
 
   try {
-    await sendReEngageEmail({
+    const cooldownStart = new Date(now.getTime() - RESEND_COOLDOWN_MINUTES * 60 * 1000)
+    const claim = await claimUserEmail(db, user._id, 'lastSentReEngage', cooldownStart)
+    if (!claim) {
+      return NextResponse.json(
+        { error: `This user was just sent this email. Please wait ${RESEND_COOLDOWN_MINUTES} minutes before sending another.` },
+        { status: 409 }
+      )
+    }
+
+    await sendClaimed(claim, () => sendReEngageEmail({
       firstName: user.name.split(' ')[0],
       email: user.email,
       daysSinceLogin,
@@ -61,15 +74,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       topGoalName: goalName,
       topGoalPercent: goalPercent,
       topGoalTarget: goalTarget,
-    })
+    }))
 
-    await Promise.all([
-      db.collection<IUser>('users').updateOne(
-        { _id: user._id },
-        { $set: { 'notifications.email.lastSentReEngage': new Date() } }
-      ),
-      logEmail(db, { userId: _id.toString(), type: 're_engage' }),
-    ])
+    // The email has gone out, so a failed log write mustn't show as a failed send
+    await logEmail(db, { userId, type: 're_engage' })
+      .catch((err) => console.error('[admin] re-engage email log error:', err))
 
     return NextResponse.json({ ok: true, sentTo: user.email })
   } catch (err) {

@@ -11,6 +11,8 @@ import { objectIdParam } from "@/lib/route-params"
 import type { IGoal } from "@/lib/models/Goal"
 import type { IUser } from "@/lib/models/User"
 import { sendSavingsMilestoneEmail } from "@/lib/email"
+import { claimEmailKey, sendClaimed } from "@/lib/emailClaims"
+import { logEmail } from "@/lib/models/EmailLog"
 import { runAfterResponse } from "@/lib/background"
 import { getCurrencySymbol } from "@/lib/currency"
 import { INVALID_CURRENCY_MESSAGE, isCurrencyCode, primaryCurrencyOf } from "@/lib/services/currencyScope"
@@ -18,6 +20,8 @@ import { formatCurrency } from "@/lib/utils"
 import { computeGoalProjection } from "@/lib/utils/goalProjection"
 
 const MILESTONES = [25, 50, 75, 100]
+/** How long a milestone stays claimed, so moving savings out and back in doesn't email again. */
+const MILESTONE_CLAIM_MS = 365 * 24 * 60 * 60 * 1000
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireVerifiedSession()
@@ -202,7 +206,16 @@ async function checkMilestone(userId: string, goal: IGoal, reachedPercent: numbe
   ])
   const userRankPercent = totalGoalUsers > 0 ? Math.max(5, Math.round((aheadCount / totalGoalUsers) * 100)) : 20
 
-  await sendSavingsMilestoneEmail({
+  // One email per milestone. The target is part of the key because reaching the same
+  // percentage of a new target is a new milestone.
+  const claim = await claimEmailKey(
+    db,
+    `savings_milestone:${goal._id.toString()}:${reachedPercent}:${goal.targetAmount}`,
+    new Date(Date.now() + MILESTONE_CLAIM_MS),
+  )
+  if (!claim) return
+
+  await sendClaimed(claim, () => sendSavingsMilestoneEmail({
     firstName: user.name.split(" ")[0],
     email: user.email,
     goalName: goal.title,
@@ -215,7 +228,8 @@ async function checkMilestone(userId: string, goal: IGoal, reachedPercent: numbe
     estCompletionMonthYear: estCompletion,
     userRankPercent,
     nextMilestoneAmount: fmt(nextMilestoneAmount),
-  })
+  }))
+  await logEmail(db, { userId, type: "savings_milestone" })
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

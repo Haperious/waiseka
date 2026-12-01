@@ -15,6 +15,8 @@ const EXPIRY_HOURS = 24
 // flood that inbox (and burn the app's sending quota) one click at a time
 const RESEND_LIMIT = 3
 const RESEND_WINDOW_MS = 60 * 60 * 1000
+// A repeat this soon is a double click or a retry, not someone asking for another link
+const REPEAT_WINDOW_MS = 30 * 1000
 
 export async function POST() {
   const session = await requireVerifiedSession()
@@ -31,6 +33,10 @@ export async function POST() {
 
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 })
   if (user.isVerified) return NextResponse.json({ error: 'Email already verified' }, { status: 400 })
+
+  // A repeat gets the same reply but no second email, which would cancel the link just sent
+  const repeat = await rateLimit(`resend-verification:repeat:${session.user.id}`, 1, REPEAT_WINDOW_MS)
+  if (!repeat.allowed) return NextResponse.json({ message: 'Verification email sent' })
 
   // Delete any existing unused tokens for this user
   await db.collection('emailVerificationTokens').deleteMany({ userId: session.user.id })

@@ -12,6 +12,7 @@ import type { IBudget } from '@/lib/models/Budget'
 import type { IGoal } from '@/lib/models/Goal'
 import type { ITransaction } from '@/lib/models/Transaction'
 import { logEmail } from '@/lib/models/EmailLog'
+import { claimUserEmail, sendClaimed } from '@/lib/emailClaims'
 import { MONTH_NAMES } from '@/lib/constants'
 import { formatCurrency as fmt } from '@/lib/utils'
 import { getCurrencySymbol, type CurrencyCode } from '@/lib/currency'
@@ -21,6 +22,14 @@ import type { BudgetReminderSection, MonthlyReportSection } from '@/lib/email'
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const EMAIL_THRESHOLD: Record<string, number> = { daily: 1, weekly: 7, monthly: 30 }
+
+/**
+ * An email sent at or after this is too recent to send another at the user's chosen
+ * frequency. The extra millisecond lets one sent exactly a full period ago go again.
+ */
+function frequencyCutoff(frequency: string | undefined): Date {
+  return new Date(Date.now() - (EMAIL_THRESHOLD[frequency ?? 'weekly'] ?? 7) * 24 * 60 * 60 * 1000 + 1)
+}
 
 type CategoryTotal = { _id: string; total: number; count?: number }
 
@@ -70,11 +79,9 @@ export async function sendBudgetReminders() {
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
-      const frequency = user.notifications?.email?.frequency ?? 'weekly'
+      const sentCutoff = frequencyCutoff(user.notifications?.email?.frequency)
       const lastSent = user.notifications?.email?.lastSentBudget
-        ? new Date(user.notifications.email.lastSentBudget).getTime() : 0
-      const daysSinceEmail = (Date.now() - lastSent) / (1000 * 60 * 60 * 24)
-      if (daysSinceEmail < (EMAIL_THRESHOLD[frequency] ?? 7)) continue
+      if (lastSent && new Date(lastSent) >= sentCutoff) continue
 
       const userId = user._id.toString()
       const primary = primaryCurrencyOf(user)
@@ -146,20 +153,19 @@ export async function sendBudgetReminders() {
         })
       }
 
-      await db.collection<IUser>('users').updateOne(
-        { _id: user._id },
-        { $set: { 'notifications.email.lastSentBudget': new Date() } }
-      )
+      // An overlapping run may have sent it since this user was loaded
+      const claim = await claimUserEmail(db, user._id, 'lastSentBudget', sentCutoff)
+      if (!claim) continue
 
       const [first, ...otherCurrencies] = sections
-      pending.push(sendBudgetReminderEmail({
+      pending.push(sendClaimed(claim, () => sendBudgetReminderEmail({
         firstName: user.name.split(' ')[0],
         email: user.email,
         monthName,
         daysRemaining,
         ...first,
         otherCurrencies,
-      })
+      }))
         .then(() => logEmail(db, { userId, type: 'budget_reminder' }))
         .catch((err) => console.error(`[scheduler] budget reminder error for user ${userId}:`, err)))
     }
@@ -193,11 +199,9 @@ export async function sendReEngageEmails() {
     // as soon as /api/cron responds, so a send still in flight then may never go out
     const pending: Promise<unknown>[] = []
     for (const user of users) {
-      const frequency = user.notifications?.email?.frequency ?? 'weekly'
+      const sentCutoff = frequencyCutoff(user.notifications?.email?.frequency)
       const lastSent = user.notifications?.email?.lastSentReEngage
-        ? new Date(user.notifications.email.lastSentReEngage).getTime() : 0
-      const daysSinceEmail = (Date.now() - lastSent) / (1000 * 60 * 60 * 24)
-      if (daysSinceEmail < (EMAIL_THRESHOLD[frequency] ?? 7)) continue
+      if (lastSent && new Date(lastSent) >= sentCutoff) continue
 
       const userId = user._id.toString()
       const daysSinceLogin = Math.floor(
@@ -218,12 +222,11 @@ export async function sendReEngageEmails() {
         ? Math.round((topGoal.savedAmount / topGoal.targetAmount) * 100)
         : 0
 
-      await db.collection<IUser>('users').updateOne(
-        { _id: user._id },
-        { $set: { 'notifications.email.lastSentReEngage': new Date() } }
-      )
+      // An overlapping run, or an admin, may have sent it since this user was loaded
+      const claim = await claimUserEmail(db, user._id, 'lastSentReEngage', sentCutoff)
+      if (!claim) continue
 
-      pending.push(sendReEngageEmail({
+      pending.push(sendClaimed(claim, () => sendReEngageEmail({
         firstName: user.name.split(' ')[0],
         email: user.email,
         daysSinceLogin,
@@ -232,7 +235,7 @@ export async function sendReEngageEmails() {
         topGoalName: topGoal.title,
         topGoalPercent: goalPercent,
         topGoalTarget: fmt(topGoal.targetAmount, sym),
-      })
+      }))
         .then(() => logEmail(db, { userId, type: 're_engage' }))
         .catch((err) => console.error(`[scheduler] re-engage error for user ${userId}:`, err)))
     }
@@ -259,8 +262,18 @@ export async function sendMonthlyReports() {
     const monthName = MONTH_NAMES[prevMonth]
     const nextMonthName = MONTH_NAMES[now.getUTCMonth()]
 
+    // The trigger can fire more than once (Dec 2026: two runs 7 seconds apart), so each
+    // user gets one report per calendar month, however many times the job runs
+    const runMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+
     const users = await db.collection<IUser>('users')
-      .find({ 'notifications.email.enabled': true }, { projection: { name: 1, email: 1, preferences: 1 } })
+      .find(
+        {
+          'notifications.email.enabled': true,
+          'notifications.email.lastSentMonthly': { $not: { $gte: runMonthStart } },
+        },
+        { projection: { name: 1, email: 1, preferences: 1 } },
+      )
       .toArray()
 
     // Sends run side by side but are all awaited: on Netlify the function can be frozen
@@ -285,13 +298,12 @@ export async function sendMonthlyReports() {
       }
       if (sections.length === 0) continue // Skip users with no activity
 
-      await db.collection<IUser>('users').updateOne(
-        { _id: user._id },
-        { $set: { 'notifications.email.lastSentMonthly': new Date() } }
-      )
+      // An overlapping run may have sent it since this user was loaded
+      const claim = await claimUserEmail(db, user._id, 'lastSentMonthly', runMonthStart)
+      if (!claim) continue
 
       const [first, ...otherCurrencies] = sections
-      pending.push(sendMonthlyReportEmail({
+      pending.push(sendClaimed(claim, () => sendMonthlyReportEmail({
         firstName: user.name.split(' ')[0],
         email: user.email,
         monthName,
@@ -299,7 +311,7 @@ export async function sendMonthlyReports() {
         nextMonthName,
         ...first,
         otherCurrencies,
-      })
+      }))
         .then(() => logEmail(db, { userId, type: 'monthly_report' }))
         .catch((err) => console.error(`[scheduler] monthly report error for user ${userId}:`, err)))
     }
