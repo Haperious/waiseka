@@ -27,7 +27,8 @@ function saveFile(text: string, name: string) {
   a.href = url
   a.download = name
   a.click()
-  URL.revokeObjectURL(url)
+  // Not straight away: some browsers (Safari) are still reading it, and the download fails
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 /** Accounts that were sent a deletion warning. Nothing shows when there are none. */

@@ -223,6 +223,19 @@ async function takeStep(db: Db, user: InactiveUser, { stage, cutoff }: Step, now
   })
 }
 
+/**
+ * In random order. A failed step is put back as it was, so in a fixed order the same
+ * failing users (a rejected address, say) would fill every run's limit and nobody else
+ * would ever get their turn.
+ */
+function shuffle<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[items[i], items[j]] = [items[j], items[i]]
+  }
+  return items
+}
+
 /** Daily: take the next step for each inactive user, then tell admins which accounts can be deleted. */
 export async function runInactivityJob(db: Db): Promise<void> {
   const now = new Date()
@@ -233,12 +246,10 @@ export async function runInactivityJob(db: Db): Promise<void> {
     )
     .toArray()
 
-  const due = users
-    .flatMap((user) => {
-      const step = nextStep(user, now)
-      return step ? [{ user, step }] : []
-    })
-    .slice(0, MAX_SENDS_PER_RUN)
+  const due = shuffle(users.flatMap((user) => {
+    const step = nextStep(user, now)
+    return step ? [{ user, step }] : []
+  })).slice(0, MAX_SENDS_PER_RUN)
 
   const pushUserIds = new Set(due.length > 0 && (await isPushAvailable()) ? await listPushUserIds(db) : [])
 
