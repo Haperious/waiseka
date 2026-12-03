@@ -23,38 +23,53 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loading) return
     setError('')
     setLoading(true)
 
-    const result = await signIn('credentials', {
-      email,
-      password,
-      redirect: false,
-    })
+    // Read what is in the fields, not React state: a password manager's Face ID /
+    // fingerprint autofill can fill the inputs without firing the change React listens for
+    const form = new FormData(e.currentTarget as HTMLFormElement)
+    const filledEmail = String(form.get('email') ?? email)
+    const filledPassword = String(form.get('password') ?? password)
+    if (filledEmail !== email) setEmail(filledEmail)
+    if (filledPassword !== password) setPassword(filledPassword)
 
-    setLoading(false)
+    let result
+    try {
+      result = await signIn('credentials', {
+        email: filledEmail,
+        password: filledPassword,
+        redirect: false,
+      })
+    } catch {
+      result = { error: 'CredentialsSignin' } as const
+    }
 
     if (result?.code === LOGIN_RATE_LIMITED_CODE) {
       setError('rate-limited')
-    } else if (result?.error) {
-      setError('credentials')
-    } else {
-      // Check if MFA is enabled for this user before proceeding to dashboard
-      try {
-        const mfaRes = await fetch('/api/auth/mfa/status')
-        if (mfaRes.ok) {
-          const mfaData = await mfaRes.json()
-          if (mfaData.enabled) {
-            router.push('/login/mfa')
-            return
-          }
-        }
-      } catch {
-        // If status check fails, fall through to dashboard
-      }
-      router.push('/dashboard')
-      router.refresh()
+      setLoading(false)
+      return
     }
+    if (result?.error) {
+      setError('credentials')
+      setLoading(false)
+      return
+    }
+
+    // Signed in. The button keeps spinning until the next page loads, so a slow
+    // phone connection doesn't look like nothing happened.
+    let next = '/dashboard'
+    try {
+      const mfaRes = await fetch('/api/auth/mfa/status')
+      if (mfaRes.ok && (await mfaRes.json()).enabled) next = '/login/mfa'
+    } catch {
+      // If status check fails, fall through to dashboard (the proxy still enforces MFA)
+    }
+    // No refresh() after this: it re-requested /login and could cancel the push, leaving
+    // the user here until they tapped again. No shared layout reads the session, so the
+    // next page is fetched fresh with the new cookie anyway.
+    router.replace(next)
   }
 
   return (
@@ -99,6 +114,7 @@ export default function LoginPage() {
       <form onSubmit={handleSubmit} className={styles.form}>
         <Input
           id="email"
+          name="email"
           label="Email"
           type="email"
           placeholder="you@example.com"
@@ -111,6 +127,7 @@ export default function LoginPage() {
         <div>
           <PasswordInput
             id="password"
+            name="password"
             label="Password"
             placeholder="••••••••"
             value={password}

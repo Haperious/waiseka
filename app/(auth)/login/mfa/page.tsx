@@ -41,6 +41,7 @@ export default function MfaLoginPage() {
     setError('')
     setInvalidCode(false)
     setLoading(true)
+    let leaving = false
 
     try {
       // We use the current session to identify the user- the validate route reads session server-side
@@ -61,13 +62,15 @@ export default function MfaLoginPage() {
           setError(message)
         }
       } else {
-        router.push('/dashboard')
-        router.refresh()
+        // The button keeps spinning until the dashboard arrives. No refresh() after the
+        // push: it re-requested this page and could cancel the navigation.
+        leaving = true
+        router.replace('/dashboard')
       }
     } catch {
       setError('Something went wrong. Please try again.')
     } finally {
-      setLoading(false)
+      if (!leaving) setLoading(false)
     }
   }
 
