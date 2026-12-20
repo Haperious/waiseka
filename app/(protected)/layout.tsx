@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { auth } from '@/auth'
+import { getCheckedSession } from '@/lib/auth-helpers'
 import { CurrencyProvider } from '@/context/CurrencyContext'
 import type { CurrencyCode } from '@/lib/currency'
 import { MFA_STEP_PATH } from '@/lib/proxy-routing'
@@ -9,7 +9,7 @@ import ProtectedShell from './ProtectedShell'
 // The session is read here rather than in the root layout, so only signed-in pages
 // pay for it and the public pages stay static
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
-  const session = await auth()
+  const session = await getCheckedSession()
 
   // proxy.ts can't see the database, so it lets through a session that was revoked or idled
   // past the user's setting. It would also bounce /login straight back here while the cookie

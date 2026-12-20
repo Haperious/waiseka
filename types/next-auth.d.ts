@@ -1,4 +1,6 @@
 import 'next-auth'
+// Without this the JWT fields below are ignored, and the build fails
+import 'next-auth/jwt'
 
 declare module 'next-auth' {
   interface Session {
@@ -22,6 +24,8 @@ declare module 'next-auth' {
     }
     /** Only meaningful in proxy.ts: idle too long to extend without the user's setting (lib/session-policy.ts). */
     idleUnconfirmed?: boolean
+    /** The database couldn't confirm this session is still good. Read sessions through lib/auth-helpers.ts, which refuses it. */
+    unchecked?: boolean
     /**
      * Write-only: sent to `unstable_update()` by /api/auth/mfa/validate-session and
      * consumed in the jwt callback (see lib/mfa-ticket.ts). Never present on a read session.
@@ -47,5 +51,7 @@ declare module 'next-auth/jwt' {
     authTime?: number
     /** When this session last made a request (ms) - the idle timer in lib/session-policy.ts. */
     lastActiveAt?: number
+    /** The last check against the database failed - see auth.ts. */
+    unchecked?: boolean
   }
 }

@@ -121,10 +121,10 @@ export default function MfaLoginPage() {
               inputMode="text"
               autoComplete="one-time-code"
               aria-label="Backup code"
-              placeholder="XXXX-XXXX"
+              placeholder="XXXX-XXXX-XXXX-XXXX"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              maxLength={9}
+              maxLength={24}
               required
               style={invalidCode ? { borderColor: '#EF4444', boxShadow: '0 0 0 2px rgba(239,68,68,0.2)' } : undefined}
             />

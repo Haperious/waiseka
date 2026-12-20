@@ -79,9 +79,15 @@ export async function POST(req: NextRequest) {
       await JOBS[name]()
       ran.push(name)
     } catch (err) {
+      console.error(`[cron] ${name} failed:`, err)
       failed.push({ job: name, error: err instanceof Error ? err.message : 'unknown error' })
     }
   }
 
-  return NextResponse.json({ ran, failed, at: new Date().toISOString() })
+  // An error status is what makes scheduled-cron.mts email an alert. Every due job has had its
+  // turn by now, so one failing doesn't stop the others.
+  return NextResponse.json(
+    { ran, failed, at: new Date().toISOString() },
+    { status: failed.length > 0 ? 500 : 200 }
+  )
 }

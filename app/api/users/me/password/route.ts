@@ -7,6 +7,7 @@ import { getDb } from '@/lib/mongodb'
 import { removeAllPushDevices } from '@/lib/push'
 import type { IUser } from '@/lib/models/User'
 import { newPasswordError } from '@/lib/passwordStrength'
+import { notifyPasswordChange } from '@/lib/password-notify'
 import { confirmPassword as checkCurrentPassword } from '@/lib/reauth'
 
 export async function PUT(req: NextRequest) {
@@ -49,7 +50,8 @@ export async function PUT(req: NextRequest) {
     { $set: { password: hashed, passwordChangedAt: now, updatedAt: now } }
   )
 
-  await removeAllPushDevices(db, session.user.id)
+  const removedDevices = await removeAllPushDevices(db, session.user.id)
+  notifyPasswordChange(db, user, 'changed', { userAgent: req.headers.get('user-agent'), removedDevices })
 
   // The response includes a flag so the client can force a re-login
   return NextResponse.json({ message: 'Password updated successfully', requireReLogin: true })

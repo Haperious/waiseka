@@ -25,6 +25,7 @@ const EMAIL_TYPES: { value: EmailLogType | ""; label: string }[] = [
   { value: "deletion_warning", label: "Deletion Warning" },
   { value: "savings_milestone", label: "Savings Milestone" },
   { value: "mfa_changed", label: "MFA Changed" },
+  { value: "password_changed", label: "Password Changed" },
 ]
 
 const TYPE_COLORS: Record<string, { bg: string; text: string }> = {
@@ -40,6 +41,7 @@ const TYPE_COLORS: Record<string, { bg: string; text: string }> = {
   deletion_warning: { bg: "#fce4ec", text: "#c62828" },
   savings_milestone: { bg: "#e8f5e9", text: "#2e7d32" },
   mfa_changed: { bg: "#fce4ec", text: "#c62828" },
+  password_changed: { bg: "#fce4ec", text: "#c62828" },
 }
 
 interface EmailLog {

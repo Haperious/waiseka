@@ -13,6 +13,7 @@ export type EmailLogType =
   | 'deletion_warning'
   | 'savings_milestone'
   | 'mfa_changed'       // two-factor turned on/off or reset by an admin
+  | 'password_changed'  // password changed in Settings or reset by link
 
 export interface IEmailLog {
   _id: ObjectId

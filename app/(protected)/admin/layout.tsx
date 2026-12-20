@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { auth } from '@/auth'
+import { getCheckedSession } from '@/lib/auth-helpers'
 import { DASHBOARD_PATH } from '@/lib/proxy-routing'
 
 /**
@@ -7,7 +7,7 @@ import { DASHBOARD_PATH } from '@/lib/proxy-routing'
  * the cookie says). The admin APIs check the same thing themselves in lib/admin-gate.ts.
  */
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const session = await auth()
+  const session = await getCheckedSession()
   if (!session?.user.isAdmin) redirect(DASHBOARD_PATH)
   // The Security tab explains why
   if (!session.user.mfaEnabled) redirect('/settings?tab=security&reason=admin-mfa')

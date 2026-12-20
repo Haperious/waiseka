@@ -35,6 +35,8 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
       const previousActiveAt = params.token.lastActiveAt
       const token = await authConfig.callbacks!.jwt!(params)
       if (!token) return null
+      // Set again below if this request can't be checked either
+      delete token.unchecked
 
       // Complete the MFA step (or re-stamp the session that just turned MFA on). The update
       // payload is client-controllable, so it only carries a ticket; nothing changes unless
@@ -118,8 +120,12 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
             if (!(await recordActivity(db, new ObjectId(token.id as string)))) return null
             token.lastSeenHour = currentHour
           }
-        } catch {
-          // If the DB check fails, let the request through rather than locking everyone out
+        } catch (error) {
+          // It may have been revoked, so it can't be trusted - but returning null would sign
+          // everyone out over a brief outage. Marked instead: lib/auth-helpers.ts refuses the
+          // request with an error, and the cookie works again once the database does.
+          console.error('[auth] session check failed', error)
+          token.unchecked = true
         }
       }
 

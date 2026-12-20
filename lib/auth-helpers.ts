@@ -37,8 +37,18 @@ function pruneExpired(now: number): void {
   }
 }
 
-async function resolveVerifiedSession(): Promise<Session | null> {
+/**
+ * `auth()`, but throws when the database couldn't confirm the session is still good (auth.ts).
+ * Use this instead of `auth()`: an outage then shows as an error, not as signed in or signed out.
+ */
+export async function getCheckedSession(): Promise<Session | null> {
   const session = await auth()
+  if (session?.unchecked) throw new Error('Session could not be checked: database unavailable')
+  return session
+}
+
+async function resolveVerifiedSession(): Promise<Session | null> {
+  const session = await getCheckedSession()
   if (!session) return null
   if (session.user.mfaVerified === false) return null
   return session
@@ -64,7 +74,12 @@ export async function requireVerifiedSession(): Promise<Session | null> {
   if (sessionCache.size > 500) pruneExpired(now)
 
   const promise = resolveVerifiedSession()
-  sessionCache.set(cookieValue, { promise, expiresAt: now + SESSION_CACHE_TTL_MS })
+  const entry = { promise, expiresAt: now + SESSION_CACHE_TTL_MS }
+  sessionCache.set(cookieValue, entry)
+  // A failed check isn't an answer, so the next request tries again
+  promise.catch(() => {
+    if (sessionCache.get(cookieValue) === entry) sessionCache.delete(cookieValue)
+  })
   return promise
 }
 

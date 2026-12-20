@@ -3,6 +3,7 @@ import { requireVerifiedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
 import { readJsonBody } from '@/lib/request'
 import { confirmPassword } from '@/lib/reauth'
+import { canEncryptMfaSecrets, encryptMfaSecret } from '@/lib/mfa-secret'
 import { generateSecret, generateURI, NobleCryptoPlugin, ScureBase32Plugin } from 'otplib'
 import QRCode from 'qrcode'
 import { ObjectId } from 'mongodb'
@@ -34,13 +35,19 @@ export async function POST(req: NextRequest) {
   const reauthError = await confirmPassword(session.user.id, user.password, body.password)
   if (reauthError) return reauthError
 
+  // Refused rather than stored unencrypted
+  if (!canEncryptMfaSecrets()) {
+    console.error('[mfa/setup] MFA_ENCRYPTION_KEY is missing or is not 32 bytes of base64')
+    return NextResponse.json({ error: "Two-factor setup isn't available right now. Please try again later." }, { status: 503 })
+  }
+
   const secret = generateSecret({ crypto: otpCrypto, base32: otpBase32 })
   const otpauthUrl = generateURI({ strategy: 'totp', issuer: 'WaiseKa', label: user.email, secret })
   const qrDataUrl = await QRCode.toDataURL(otpauthUrl)
 
   await db.collection<IUser>('users').updateOne(
     { _id: user._id },
-    { $set: { 'mfa.enabled': false, 'mfa.secret': secret, 'mfa.backupCodes': [] }, $unset: { 'mfa.lastTimeStep': '' } }
+    { $set: { 'mfa.enabled': false, 'mfa.secret': encryptMfaSecret(secret, user._id.toString()), 'mfa.backupCodes': [] }, $unset: { 'mfa.lastTimeStep': '' } }
   )
 
   return NextResponse.json({ secret, qrDataUrl, manualEntryKey: secret })

@@ -4,22 +4,11 @@ import { requireVerifiedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
 import { removeAllPushDevices } from '@/lib/push'
 import { ObjectId } from 'mongodb'
-import crypto from 'crypto'
 import type { IUser } from '@/lib/models/User'
 import { verifyTotpOnce } from '@/lib/totp'
+import { createBackupCodes } from '@/lib/backup-codes'
 import { markSessionMfaVerified } from '@/lib/mfa-session'
 import { notifyMfaChange } from '@/lib/mfa-notify'
-
-const BACKUP_CODE_COUNT = 8
-const BACKUP_CODE_LENGTH = 8
-
-function generateBackupCode(): string {
-  return crypto.randomBytes(4).toString('hex').toUpperCase()
-}
-
-function hashBackupCode(code: string): string {
-  return crypto.createHash('sha256').update(code).digest('hex')
-}
 
 export async function POST(req: NextRequest) {
   const session = await requireVerifiedSession()
@@ -46,7 +35,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid code. Please try again.' }, { status: 400 })
   }
 
-  const plainCodes = Array.from({ length: BACKUP_CODE_COUNT }, generateBackupCode)
+  const backup = createBackupCodes()
   const now = new Date()
 
   // Conditional on still being off, so two confirms at once can't both hand out codes
@@ -55,7 +44,7 @@ export async function POST(req: NextRequest) {
     {
       $set: {
         'mfa.enabled': true,
-        'mfa.backupCodes': plainCodes.map(hashBackupCode),
+        'mfa.backupCodes': backup.hashes,
         'mfa.enabledAt': now,
         // Every other device is signed out - one signed in before MFA (maybe not the
         // owner's) must now pass it too. This session is re-stamped just below.
@@ -85,6 +74,6 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     success: true,
     signedOut,
-    backupCodes: plainCodes.map((c) => `${c.slice(0, BACKUP_CODE_LENGTH / 2)}-${c.slice(BACKUP_CODE_LENGTH / 2)}`),
+    backupCodes: backup.codes,
   })
 }

@@ -7,6 +7,8 @@ import { rateLimit, getClientIp, tooManyRequests } from '@/lib/rate-limit'
 import { hashEmailToken, isResetToken } from '@/lib/resetToken'
 import { newPasswordError } from '@/lib/passwordStrength'
 import { readJsonBody } from '@/lib/request'
+import { notifyPasswordChange } from '@/lib/password-notify'
+import type { IUser } from '@/lib/models/User'
 
 // 5 attempts per IP per 15 minutes
 const RATE_LIMIT = 5
@@ -67,11 +69,13 @@ export async function POST(req: NextRequest) {
   const now = new Date()
 
   // passwordChangedAt signs out every existing session (see the jwt callback in auth.ts)
-  await db.collection('users').updateOne(
+  const user = await db.collection<IUser>('users').findOneAndUpdate(
     { _id: new ObjectId(record.userId) },
-    { $set: { password: hashed, passwordChangedAt: now, updatedAt: now } }
+    { $set: { password: hashed, passwordChangedAt: now, updatedAt: now } },
+    { projection: { name: 1, email: 1 } }
   )
-  await removeAllPushDevices(db, String(record.userId))
+  const removedDevices = await removeAllPushDevices(db, String(record.userId))
+  if (user) notifyPasswordChange(db, user, 'reset', { userAgent: req.headers.get('user-agent'), removedDevices })
 
   return NextResponse.json({ message: 'Password updated successfully' })
 }

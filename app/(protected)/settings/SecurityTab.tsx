@@ -370,7 +370,7 @@ function MfaSection() {
           <p style={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
             These codes can be used to access your account if you lose your authenticator. Each code can only be used once. Store them somewhere safe.
           </p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
             {mfaBackupCodes.map((code) => (
               <code key={code} style={{ borderRadius: 10, padding: '8px 12px', fontSize: '0.72rem', fontFamily: 'monospace', textAlign: 'center', backgroundColor: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)' }}>
                 {code}

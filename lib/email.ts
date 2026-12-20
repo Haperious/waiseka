@@ -713,14 +713,17 @@ export async function sendVerificationEmail(data: { firstName: string; email: st
 
 export type MfaChange = 'enabled' | 'disabled' | 'reset_by_admin'
 
-export interface MfaChangedEmailData {
+interface SecurityChangeDetails {
   firstName: string
   email: string
-  change: MfaChange
   /** Already formatted for display, e.g. "November 25, 2026 at 02:51 PM UTC". */
   occurredAt: string
   /** "Chrome on Windows" - omitted for an admin reset, where it'd be the admin's device. */
   deviceInfo?: string
+}
+
+export interface MfaChangedEmailData extends SecurityChangeDetails {
+  change: MfaChange
 }
 
 const MFA_CHANGE_COPY: Record<MfaChange, { subject: string; em: string; line: string; notYou: string }> = {
@@ -746,6 +749,52 @@ const MFA_CHANGE_COPY: Record<MfaChange, { subject: string; em: string; line: st
 
 export async function sendMfaChangedEmail(data: MfaChangedEmailData) {
   const copy = MFA_CHANGE_COPY[data.change]
+  await sendSecurityChangeEmail(data, {
+    ...copy,
+    lead: 'Two-factor authentication',
+    good: data.change === 'enabled',
+    footerNote: "Automated security email, sent whenever two-factor authentication changes. You can't turn these off.",
+  })
+}
+
+// ─── 7c. Password changed ─────────────────────────────────────────────────────
+
+/** `changed` in Settings by someone who knew the old one; `reset` from an emailed link. */
+export type PasswordChange = 'changed' | 'reset'
+
+export interface PasswordChangedEmailData extends SecurityChangeDetails {
+  change: PasswordChange
+}
+
+const PASSWORD_CHANGE_COPY: Record<PasswordChange, { subject: string; em: string; line: string; notYou: string }> = {
+  changed: {
+    subject: 'Your password was changed',
+    em: 'was changed.',
+    line: 'The password for your WaiseKa account was changed in Settings. You have been signed out on every device. Sign in again with the new password.',
+    notYou: 'Someone knew your old password. Reset it now, and change it anywhere else you used it.',
+  },
+  reset: {
+    subject: 'Your password was reset',
+    em: 'was reset.',
+    line: 'The password for your WaiseKa account was reset using a link sent to this email address. You have been signed out on every device. Sign in again with the new password.',
+    notYou: 'Someone may be able to read your email. Change your email password first, then reset your WaiseKa password.',
+  },
+}
+
+export async function sendPasswordChangedEmail(data: PasswordChangedEmailData) {
+  await sendSecurityChangeEmail(data, {
+    ...PASSWORD_CHANGE_COPY[data.change],
+    lead: 'Your password',
+    good: false,
+    footerNote: "Automated security email, sent whenever your password changes. You can't turn these off.",
+  })
+}
+
+/** The shared layout: what changed, when and on which device, and what to do if it wasn't them. */
+async function sendSecurityChangeEmail(
+  data: SecurityChangeDetails,
+  copy: { subject: string; lead: string; em: string; line: string; notYou: string; good: boolean; footerNote: string },
+) {
   const details = [
     { k: 'When', v: data.occurredAt },
     { k: 'Device', v: data.deviceInfo ?? '' },
@@ -758,8 +807,8 @@ export async function sendMfaChangedEmail(data: MfaChangedEmailData) {
   const html = shell({
     title: copy.subject,
     tag: 'Security',
-    tagAlert: data.change !== 'enabled',
-    hero: hero('Account security', 'Two-factor authentication', copy.em, data.change === 'enabled' ? 'accent' : 'expense'),
+    tagAlert: !copy.good,
+    hero: hero('Account security', copy.lead, copy.em, copy.good ? 'accent' : 'expense'),
     body: [
       p(`Hi ${esc(data.firstName)}, ${esc(copy.line)}`),
       detailsTable,
@@ -767,7 +816,7 @@ export async function sendMfaChangedEmail(data: MfaChangedEmailData) {
       cta(`${APP_URL}/forgot-password`, 'Reset my password'),
     ],
     footerLinks: [{ href: `${APP_URL}/settings`, label: 'Security settings' }],
-    footerNote: "Automated security email, sent whenever two-factor authentication changes. You can't turn these off.",
+    footerNote: copy.footerNote,
   })
   await sendMail(data.email, `[WaiseKa] ${copy.subject}`, html)
 }

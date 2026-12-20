@@ -104,8 +104,8 @@ export interface IUser {
   }
   mfa?: {
     enabled: boolean
-    secret: string        // TOTP secret (base32)
-    backupCodes: string[] // hashed backup codes
+    secret: string        // TOTP secret, encrypted - see lib/mfa-secret.ts
+    backupCodes: string[] // hashed - see lib/backup-codes.ts
     enabledAt: Date
     /** One-time proof of a passed MFA step - see lib/mfa-ticket.ts. */
     pendingTicket?: { tokenHash: string; expiresAt: Date }

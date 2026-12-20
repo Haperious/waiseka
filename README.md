@@ -92,6 +92,9 @@ Create a `.env.local` file in the root:
 NEXTAUTH_URL=http://localhost:3000
 NEXTAUTH_SECRET=your-secret-here
 
+# Encrypts two-factor secrets (openssl rand -base64 32). Back it up and never change it.
+MFA_ENCRYPTION_KEY=
+
 # MongoDB
 MONGODB_URI=mongodb+srv://...
 
@@ -122,7 +125,7 @@ Optional. Push uses the browser's own Web Push through the `web-push` package, s
 - **Devices:** push is turned on per device in Settings > Notifications, for free and Premium users. It's turned off by logging out (on that device), and by changing the password or enabling or resetting MFA (on all devices).
 - **iPhone and iPad:** needs iOS/iPadOS 16.4 or later, with WaiseKa added to the Home Screen and opened from there.
 - **Local testing:** browsers only allow push on HTTPS or `localhost`. To test on a phone, use a deployed HTTPS site.
-- **What's sent:** inactivity messages (see below), and alerts for going over budget, a low balance, high credit card use and two-factor authentication changes.
+- **What's sent:** inactivity messages (see below), and alerts for going over budget, a low balance, high credit card use, password changes and two-factor authentication changes.
 - **Adding an alert:** call `sendAlertPush()` in `lib/push.ts`. It checks that push is available and never throws. Messages can show on a locked screen, so leave out amounts and account names.
 
 #### Inactive accounts

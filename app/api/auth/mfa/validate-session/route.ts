@@ -1,23 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { readJsonBody } from '@/lib/request'
-import { auth } from '@/auth'
+import { getCheckedSession } from '@/lib/auth-helpers'
 import { getDb } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
-import crypto from 'crypto'
 import type { IUser } from '@/lib/models/User'
 import { checkMfaRateLimit } from '@/lib/auth-rate-limit'
 import { getClientIp, tooManyRequests } from '@/lib/rate-limit'
 import { markSessionMfaVerified } from '@/lib/mfa-session'
 import { verifyTotpOnce } from '@/lib/totp'
-
-function hashBackupCode(code: string): string {
-  return crypto.createHash('sha256').update(code).digest('hex')
-}
+import { hashTypedBackupCode } from '@/lib/backup-codes'
 
 const VERIFICATION_FAILED_MESSAGE = 'Could not complete verification. Please try again.'
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await getCheckedSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const rateLimitResult = await checkMfaRateLimit(session.user.id, getClientIp(req))
@@ -29,13 +25,13 @@ export async function POST(req: NextRequest) {
   if (body instanceof NextResponse) return body
   const { token } = body
 
-  // A code is 6 digits and a backup code 8 hex characters (plus a dash) - anything much
+  // A code is 6 digits and a backup code up to 16 characters (plus dashes) - anything much
   // longer is not a code, so it's refused before any work is done on it
   if (!token || typeof token !== 'string' || token.length > 32) {
     return NextResponse.json({ error: 'Token is required' }, { status: 400 })
   }
 
-  const normalised = token.replace(/-/g, '').trim()
+  const normalised = token.replace(/[\s-]/g, '')
 
   const db = await getDb()
   const user = await db
@@ -59,9 +55,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (/^[A-Fa-f0-9]{8}$/.test(normalised)) {
-    const hashed = hashBackupCode(normalised.toUpperCase())
-
+  const hashed = hashTypedBackupCode(normalised)
+  if (hashed) {
     // Check and remove the code in one step, so two requests at once can't both use it
     const consumed = await db.collection<IUser>('users').updateOne(
       { _id: user._id, 'mfa.backupCodes': hashed },

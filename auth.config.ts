@@ -66,6 +66,7 @@ export const authConfig: NextAuthConfig = {
         session.user.createdAt = token.createdAt as string
         session.user.mfaVerified = token.mfaVerified as boolean
         session.user.mfaEnabled = token.mfaEnabled === true
+        session.unchecked = token.unchecked === true
         session.idleUnconfirmed = isIdleUnconfirmed(token.lastActiveAt)
       }
       return session
