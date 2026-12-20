@@ -1,4 +1,5 @@
 import type { NextAuthConfig } from 'next-auth'
+import { isIdleUnconfirmed, isSessionExpired, MAX_SESSION_IDLE_HOURS } from '@/lib/session-policy'
 
 export const authConfig: NextAuthConfig = {
   trustHost: true,
@@ -39,7 +40,16 @@ export const authConfig: NextAuthConfig = {
         // in auth.ts flips this to true, after consuming a server-issued MFA ticket -
         // never trust an `update` payload here, the browser can send one too.
         token.mfaVerified = !u.mfaEnabled
+        // Admin tools need MFA on (lib/admin-gate.ts). auth.ts keeps this current from the DB.
+        token.mfaEnabled = u.mfaEnabled === true
       }
+
+      // The idle timer (lib/session-policy.ts). This also runs in proxy.ts, which can't read the
+      // user's setting, so it only ends what no setting allows and only restarts the timer when
+      // every setting would. auth.ts decides the rest.
+      const now = Date.now()
+      if (isSessionExpired(token, MAX_SESSION_IDLE_HOURS, now)) return null
+      if (!isIdleUnconfirmed(token.lastActiveAt, now)) token.lastActiveAt = now
 
       return token
     },
@@ -55,6 +65,8 @@ export const authConfig: NextAuthConfig = {
         session.user.isVerified = token.isVerified as boolean
         session.user.createdAt = token.createdAt as string
         session.user.mfaVerified = token.mfaVerified as boolean
+        session.user.mfaEnabled = token.mfaEnabled === true
+        session.idleUnconfirmed = isIdleUnconfirmed(token.lastActiveAt)
       }
       return session
     },
@@ -62,9 +74,9 @@ export const authConfig: NextAuthConfig = {
   providers: [],
   session: {
     strategy: 'jwt',
-    // Short-lived on purpose: a leaked cookie should go stale fast. Any active request
-    // within updateAge silently re-issues the cookie, so real usage never hits this.
-    maxAge: 30 * 60,
+    // The cookie's own lifetime: the longest "stay signed in" choice. Each user's shorter
+    // choice is enforced in auth.ts, and the 30-day limit from sign-in in the jwt callback above.
+    maxAge: MAX_SESSION_IDLE_HOURS * 60 * 60,
     updateAge: 5 * 60,
   },
 }

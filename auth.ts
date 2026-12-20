@@ -10,6 +10,7 @@ import { LOGIN_RATE_LIMITED_CODE } from '@/lib/constants'
 import { consumeMfaTicket } from '@/lib/mfa-ticket'
 import { MAX_EMAIL_LENGTH } from '@/lib/request'
 import { recordActivity } from '@/lib/userActivity'
+import { isSessionExpired, readSessionIdleHours } from '@/lib/session-policy'
 
 // Looser than the 128 a new password may have, so no account set before that cap is locked out
 const MAX_SIGN_IN_PASSWORD_LENGTH = 1024
@@ -30,6 +31,8 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
   callbacks: {
     ...authConfig.callbacks,
     async jwt(params) {
+      // Read before the shared callback stamps this request as the latest activity
+      const previousActiveAt = params.token.lastActiveAt
       const token = await authConfig.callbacks!.jwt!(params)
       if (!token) return null
 
@@ -62,7 +65,12 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
             .collection<IUser>('users')
             .findOne(
               { _id: new ObjectId(token.id as string) },
-              { projection: { passwordChangedAt: 1, sessionsRevokedAt: 1, isVerified: 1, isAdmin: 1, tier: 1, premiumOverride: 1, 'inactivity.deletingAt': 1 } }
+              {
+                projection: {
+                  passwordChangedAt: 1, sessionsRevokedAt: 1, isVerified: 1, isAdmin: 1, tier: 1, premiumOverride: 1,
+                  'inactivity.deletingAt': 1, 'mfa.enabled': 1, 'security.sessionIdleHours': 1,
+                },
+              }
             )
 
           // Deleted, or being deleted. A database error throws instead, so it can't end up here.
@@ -78,9 +86,17 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
           // Signed out everywhere (MFA turned on, or reset by an admin). Sessions from
           // before authTime existed count as signed in at 0, so they're cut off too.
           const revokedAt = dbUser.sessionsRevokedAt?.getTime()
-          if (revokedAt && ((token.authTime as number | undefined) ?? 0) < revokedAt) {
+          if (revokedAt && (token.authTime ?? 0) < revokedAt) {
             return null
           }
+
+          // The user's own "stay signed in" setting, so a change applies from the next request
+          // on every device. Within it, this request restarts the idle timer.
+          const idleHours = readSessionIdleHours(dbUser.security?.sessionIdleHours)
+          if (isSessionExpired({ authTime: token.authTime, lastActiveAt: previousActiveAt }, idleHours)) return null
+          token.lastActiveAt = Date.now()
+          // Admin tools need MFA on; turning it off must take them away at once
+          token.mfaEnabled = dbUser.mfa?.enabled === true
 
           // isVerified is snapshotted at login, so verifying via the email link (often opened in
           // another tab/browser) would otherwise never reach an already-open session.

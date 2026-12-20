@@ -291,3 +291,10 @@
     width: 100% !important;
   }
 }
+
+/* Five choices: the usual side padding pushes the last one past the edge on small phones */
+@media (max-width: 480px) {
+  .sessionOptions button {
+    padding: 0 4px;
+  }
+}

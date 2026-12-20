@@ -37,9 +37,12 @@ export function useNotifications() {
     }
   }, [])
 
-  // Initial fetch + 60s polling of unread count
+  // Initial fetch + 60s polling of unread count. Skipped while the tab is hidden: every
+  // request counts as activity for the "stay signed in" idle timer (lib/session-policy.ts),
+  // so a forgotten background tab would otherwise never be signed out.
   useEffect(() => {
     const poll = () => {
+      if (document.visibilityState === 'hidden') return
       fetch('/api/notifications/items/unread-count')
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => { if (data) setUnreadCount(data.count ?? 0) })

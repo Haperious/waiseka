@@ -1,10 +1,13 @@
 'use client'
 
 import { useState, useCallback } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { signOut } from 'next-auth/react'
-import { ShieldCheck, ShieldOff, Copy, Eye, EyeOff } from 'lucide-react'
+import { ShieldCheck, ShieldOff, Copy, Eye, EyeOff, LogOut } from 'lucide-react'
 import Button from '@/components/ui/Button'
 import PasswordInput from '@/components/ui/PasswordInput'
+import Segmented from '@/components/ui/Segmented'
+import { DEFAULT_SESSION_IDLE_HOURS, SESSION_IDLE_HOUR_OPTIONS, type SessionIdleHours } from '@/lib/session-policy'
 import { useToast } from '@/components/ui/Toast'
 import { useLanguage } from '@/context/LanguageContext'
 import { useResource } from '@/hooks/useFetch'
@@ -23,6 +26,7 @@ export default function SecurityTab({ hidden }: SettingsTabProps) {
     <div className={styles.panelBody} hidden={hidden}>
       <PasswordSection />
       <MfaSection />
+      <SessionSection />
     </div>
   )
 }
@@ -111,6 +115,8 @@ function PasswordSection() {
 // ── Two-factor authentication ────────────────────────────────────────────────
 function MfaSection() {
   const { toast } = useToast()
+  // admin/layout.tsx sends an admin without MFA here
+  const adminMfaRequired = useSearchParams().get('reason') === 'admin-mfa'
 
   const fetchMfaStatus = useCallback(async () => {
     const res = await fetch('/api/auth/mfa/status')
@@ -242,6 +248,15 @@ function MfaSection() {
               ) : null}
             </div>
           </div>
+          {adminMfaRequired && !mfaEnabled && (
+            <p role="alert" style={{
+              fontSize: '0.82rem', lineHeight: 1.6, padding: '10px 14px', borderRadius: 10,
+              backgroundColor: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-text-primary)',
+            }}>
+              Admin tools can see every user&apos;s finances, so they need two-factor authentication.
+              Turn it on below, then open the admin pages again.
+            </p>
+          )}
           {mfaError && (
             <p style={{ fontSize: '0.82rem', color: 'var(--color-expense)' }}>{mfaError}</p>
           )}
@@ -412,6 +427,117 @@ function MfaSection() {
           </div>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+// ── Sessions ─────────────────────────────────────────────────────────────────
+const IDLE_LABELS: Record<SessionIdleHours, string> = {
+  1: '1 hour', 8: '8 hours', 24: '1 day', 72: '3 days', 168: '1 week',
+}
+
+function SessionSection() {
+  const { toast } = useToast()
+
+  const fetchIdleHours = useCallback(async () => {
+    const res = await fetch('/api/users/me/sessions')
+    if (!res.ok) throw new Error(`sessions ${res.status}`)
+    const d: { idleHours?: SessionIdleHours } = await res.json()
+    return d.idleHours ?? DEFAULT_SESSION_IDLE_HOURS
+  }, [])
+  const { data: idleHours = DEFAULT_SESSION_IDLE_HOURS, loading, mutate: setIdleHours } = useResource(fetchIdleHours)
+  const [saving, setSaving] = useState(false)
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+
+  const handleIdleChange = async (value: string) => {
+    const next = Number(value) as SessionIdleHours
+    const previous = idleHours
+    setIdleHours(() => next)
+    setSaving(true)
+    try {
+      const res = await fetch('/api/users/me/sessions', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idleHours: next }),
+      })
+      if (!res.ok) throw new Error()
+      toast(`You'll stay signed in for ${IDLE_LABELS[next]} without activity`, 'success')
+    } catch {
+      setIdleHours(() => previous)
+      toast('Could not save. Please try again.', 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSignOutEverywhere = async () => {
+    setSigningOut(true)
+    try {
+      const res = await fetch('/api/users/me/sessions', { method: 'DELETE' })
+      if (!res.ok) throw new Error()
+      signOut({ callbackUrl: '/login' })
+    } catch {
+      toast('Could not sign out your devices. Please try again.', 'error')
+      setSigningOut(false)
+    }
+  }
+
+  return (
+    <div className={styles.fieldGroup}>
+      <p className={styles.groupLabel}>Sessions</p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <p className={styles.rowLabel}>Stay signed in</p>
+            <p className={styles.rowSub}>
+              How long you can be away before you&apos;re signed out, on every device. You&apos;ll always be
+              asked to sign in again after 30 days.
+            </p>
+          </div>
+          {loading ? (
+            <div style={{ height: 36, borderRadius: 10, backgroundColor: 'var(--color-border)' }} />
+          ) : (
+            <Segmented
+              ariaLabel="Stay signed in"
+              className={styles.sessionOptions}
+              value={String(idleHours)}
+              onChange={(v) => { if (!saving && v !== String(idleHours)) handleIdleChange(v) }}
+              options={SESSION_IDLE_HOUR_OPTIONS.map((h) => ({ value: String(h), label: IDLE_LABELS[h] }))}
+            />
+          )}
+        </div>
+
+        <div className={styles.row}>
+          <div>
+            <p className={styles.rowLabel}>Sign out of all devices</p>
+            <p className={styles.rowSub}>
+              Lost a phone, or signed in somewhere you shouldn&apos;t have? This signs out everywhere,
+              including here, and turns off push notifications.
+            </p>
+          </div>
+        </div>
+        {confirmSignOut ? (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', flexBasis: '100%' }}>
+              Sign out of every device now?
+            </p>
+            <Button size="sm" variant="danger" loading={signingOut} onClick={handleSignOutEverywhere}>
+              Yes, sign out everywhere
+            </Button>
+            <Button size="sm" variant="ghost" disabled={signingOut} onClick={() => setConfirmSignOut(false)}>
+              Cancel
+            </Button>
+          </div>
+        ) : (
+          <div>
+            <Button size="sm" variant="outline" onClick={() => setConfirmSignOut(true)}>
+              <LogOut size={14} style={{ marginRight: 6 }} />
+              Sign out of all devices
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

@@ -80,8 +80,11 @@ export async function requireAdminSession(): Promise<Session | NextResponse> {
   const session = await requireVerifiedSession()
   try {
     adminGate(session)
-  } catch {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    return code
+      ? NextResponse.json({ error: (err as Error).message, code }, { status: 403 })
+      : NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
   return session as Session
 }

@@ -17,7 +17,11 @@ declare module 'next-auth' {
       createdAt: string
       /** False while an MFA-enabled account has signed in but not yet completed the TOTP step. */
       mfaVerified: boolean
+      /** Whether the account has MFA turned on. Admin tools need it (lib/admin-gate.ts). */
+      mfaEnabled: boolean
     }
+    /** Only meaningful in proxy.ts: idle too long to extend without the user's setting (lib/session-policy.ts). */
+    idleUnconfirmed?: boolean
     /**
      * Write-only: sent to `unstable_update()` by /api/auth/mfa/validate-session and
      * consumed in the jwt callback (see lib/mfa-ticket.ts). Never present on a read session.
@@ -38,5 +42,10 @@ declare module 'next-auth/jwt' {
     isVerified: boolean
     createdAt: string
     mfaVerified: boolean
+    mfaEnabled?: boolean
+    /** When this session signed in (ms) - see sessionsRevokedAt in auth.ts and lib/session-policy.ts. */
+    authTime?: number
+    /** When this session last made a request (ms) - the idle timer in lib/session-policy.ts. */
+    lastActiveAt?: number
   }
 }

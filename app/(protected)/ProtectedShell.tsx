@@ -14,12 +14,32 @@ import { CategoriesProvider } from '@/hooks/useCategories'
 import { PreferencesProvider } from '@/hooks/usePreferences'
 import { ViewCurrencyProvider } from '@/context/ViewCurrencyContext'
 import { dropOtherUsersPush } from '@/lib/pushClient'
+import { SESSION_ENDED_PATH } from '@/lib/session-policy'
+
+/**
+ * Sends a tab that comes back after its session ended to the sign-in page, instead of leaving
+ * it open with every request failing. Asks the server rather than useSession(), which reports
+ * signed out when it's only offline and then stops checking.
+ */
+function useSessionEndedRedirect() {
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== 'visible') return
+      fetch('/api/users/me/sessions')
+        .then((res) => { if (res.status === 401) window.location.assign(SESSION_ENDED_PATH) })
+        .catch(() => { /* offline: nothing to tell yet */ })
+    }
+    document.addEventListener('visibilitychange', check)
+    return () => document.removeEventListener('visibilitychange', check)
+  }, [])
+}
 
 export default function ProtectedShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [bulkAddOpen, setBulkAddOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  useSessionEndedRedirect()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

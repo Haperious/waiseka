@@ -51,7 +51,7 @@ export default function SettingsPage() {
   // ── Tab metadata ──────────────────────────────────────────────────────────
   const tabMeta: Record<TabId, { label: string; icon: React.ElementType; sub: string; count: number }> = useMemo(() => ({
     account: { label: t('settings.tab.account'), icon: User, sub: 'Your profile and account status', count: 3 },
-    security: { label: t('settings.tab.security'), icon: Shield, sub: 'Keep your account protected', count: 2 },
+    security: { label: t('settings.tab.security'), icon: Shield, sub: 'Keep your account protected', count: 3 },
     money: { label: t('settings.tab.money'), icon: Wallet, sub: 'Currency, default account and cutoff schedule', count: 3 },
     notifs: { label: t('settings.tab.notifs'), icon: Bell, sub: t('settings.notifSub'), count: 2 },
     display: { label: t('settings.tab.display'), icon: Sun, sub: 'How WaiseKa looks and opens', count: 3 },

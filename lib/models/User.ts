@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb'
 import type { CurrencyCode } from '@/lib/currency'
+import type { SessionIdleHours } from '@/lib/session-policy'
 
 export interface IConversationMessage {
   role: string
@@ -116,6 +117,10 @@ export interface IUser {
     resetAt: Date
   }
   passwordChangedAt?: Date
+  security?: {
+    /** "Stay signed in" (Settings → Security): idle hours before sign-out. Unset = the default - see lib/session-policy.ts. */
+    sessionIdleHours?: SessionIdleHours
+  }
   /** Sessions signed in before this are rejected (MFA turned on, or reset by an admin) - see auth.ts. */
   sessionsRevokedAt?: Date
   lastLogin?: Date
