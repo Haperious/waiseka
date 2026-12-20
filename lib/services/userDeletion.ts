@@ -103,10 +103,11 @@ export async function deleteUserData(
   )
   if (started.matchedCount === 0) return false
 
-  // One record per deletion, even if it takes more than one try
+  // One record per deletion, even if it takes more than one try. It shares the user's id, so
+  // two requests at once can't both insert one.
   await db.collection('adminAudit').updateOne(
-    { action: 'user_deleted', targetUserId: userId.toString() },
-    { $setOnInsert: { adminId, ip, at: now } },
+    { _id: userId },
+    { $setOnInsert: { action: 'user_deleted', targetUserId: userId.toString(), adminId, ip, at: now } },
     { upsert: true },
   )
   await Promise.all([...BACKED_UP, ...NOT_BACKED_UP].map((name) => db.collection(name).deleteMany(ownedBy(userId))))
